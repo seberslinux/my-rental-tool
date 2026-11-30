@@ -11,6 +11,15 @@ const rateLimit = require('express-rate-limit');
 const site = require('../services/website-booking');
 const { page, esc, baseUrl } = require('./pay');
 
+/** The website's origins (WEBSITE_URL, with and without www), allowed to show the booking page. */
+function websiteOrigins() {
+  try {
+    const u = new URL(process.env.WEBSITE_URL || '');
+    const bare = u.hostname.replace(/^www\./, '');
+    return [`${u.protocol}//${bare}`, `${u.protocol}//www.${bare}`];
+  } catch { return []; }
+}
+
 // Making a booking starts a checkout; a handful an hour from one address
 // is plenty for a real guest. Off in tests, like the app's other limits.
 function bookRouter({ disableRateLimits = false } = {}) {
@@ -31,6 +40,10 @@ router.get('/:slug', async (req, res) => {
     const p = await site.bySlug(req.params.slug);
     res.set('Cache-Control', 'no-store');
     if (!p) return notFound(res);
+    // The website shows this page in its own booking section (?embed=1).
+    // Only the website may frame it; payment leaves the frame for Paystack.
+    const embed = req.query.embed === '1';
+    res.set('Content-Security-Policy', `frame-ancestors 'self' ${websiteOrigins().join(' ')}`.trim());
     const max = Number(p.max_guests) || 4;
     const terms = p.booking_terms ? `<details class="terms"><summary>Booking terms</summary><div>${esc(p.booking_terms).replace(/\n/g, '<br>')}</div></details>
       <label class="check"><input type="checkbox" id="agreed"> I accept the booking terms</label>` : '';
@@ -50,6 +63,7 @@ router.get('/:slug', async (req, res) => {
   .price { margin-top:16px; padding:12px; background:var(--bg); border-radius:10px } .hide { display:none }
   .terms { margin-top:12px; font-size:14px } .terms div { padding:8px 0; color:var(--muted) } .check { display:flex; gap:8px; align-items:center; margin-top:8px; font-size:14px }
   button[disabled] { opacity:.4 }
+  ${embed ? 'body { background:transparent } main { max-width:520px; padding:4px 4px 12px } .card > h1 { display:none } .cont { display:block; text-align:center; margin-top:12px; font-weight:600; color:var(--ink) }' : ''}
 </style>
 <div class="card">
   <h1>${esc(p.name)}</h1>
@@ -81,6 +95,21 @@ router.get('/:slug', async (req, res) => {
 (function () {
   var slug = ${JSON.stringify(p.booking_slug)};
   var hasTerms = ${p.booking_terms ? 'true' : 'false'};
+  var embed = ${embed ? 'true' : 'false'} && window.parent !== window;
+  // In the website's page: tell it our height, so the frame never scrolls.
+  if (embed) {
+    var sendHeight = function () { window.parent.postMessage({ type: 'sg-booking-height', height: document.documentElement.scrollHeight }, '*'); };
+    if (window.ResizeObserver) new ResizeObserver(sendHeight).observe(document.body);
+    window.addEventListener('load', sendHeight); sendHeight();
+  }
+  // Paystack's checkout opens as the whole page, never inside the website's frame.
+  function toCheckout(url) {
+    if (!embed) { window.location.href = url; return; }
+    try { window.top.location.href = url; } catch (e) { /* blocked: the link below */ }
+    setTimeout(function () {
+      $('error').innerHTML = '<a class="cont" target="_top" href="' + url.replace(/"/g, '&quot;') + '">Continue to secure payment →</a>';
+    }, 1500);
+  }
   var open = {}, minStay = {}, first = null, last = null, view = null, inDate = null, outDate = null, quote = null;
   var $ = function (id) { return document.getElementById(id); };
   var iso = function (d) { return d.toISOString().slice(0, 10); };
@@ -136,7 +165,7 @@ router.get('/:slug', async (req, res) => {
       check_in: inDate, check_out: outDate, adults: Number($('adults').value), children: Number($('children').value),
       first_name: $('first').value, last_name: $('last').value, email: $('email').value, phone: $('phone').value, agreed: hasTerms ? $('agreed').checked : true,
     }) }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
-      if (res.ok && res.j.checkout_url) { window.location.href = res.j.checkout_url; return; }
+      if (res.ok && res.j.checkout_url) { toCheckout(res.j.checkout_url); return; }
       $('error').textContent = res.j.error || 'Could not start the payment.'; $('pay').disabled = false; $('pay').textContent = 'Pay ' + rand(quote.total);
     }).catch(function () { $('error').textContent = 'Could not start the payment. Please try again.'; $('pay').disabled = false; });
   };
