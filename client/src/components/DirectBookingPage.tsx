@@ -108,12 +108,12 @@ function AccountRow({ a, onSaved }: { a: Account; onSaved: (list: Account[]) => 
       {open && (
         <div className="mt-2 grid gap-2">
           <input className={INPUT} placeholder="Whose account, e.g. Francesca" value={name} onChange={(e) => setName(e.target.value)} aria-label={`${a.name} account name`} />
-          <input className={INPUT} type="password" autoComplete="off" placeholder="Secret key from Paystack (sk_test_… or sk_live_…)" value={key} onChange={(e) => setKey(e.target.value)} aria-label={`${a.name} Paystack secret key`} />
+          <input className={INPUT} type="password" autoComplete="off" placeholder="Secret or restricted key from Paystack (sk_… or rk_…)" value={key} onChange={(e) => setKey(e.target.value)} aria-label={`${a.name} Paystack secret key`} />
           <div className="flex gap-3 items-center">
             <button onClick={save} disabled={!key || !name} className="px-4 h-[36px] rounded-[8px] bg-[#222222] text-white text-[14px] font-semibold disabled:opacity-40">Save</button>
             {a.connected && <button onClick={remove} className="text-[13px] text-[#C13515] underline">Disconnect</button>}
           </div>
-          <p className="text-[12px] text-[#B0B0B0]">Paystack → Settings → API Keys &amp; Webhooks. Stored encrypted; it can't be shown again. Set the webhook URL there to {guestBase}/paystack/webhook.</p>
+          <p className="text-[12px] text-[#B0B0B0]">Paystack → Developers → API configuration. A restricted key needs only Transactions (read and write) and Balance (read). Stored encrypted; it can't be shown again. Set the webhook URL there to {guestBase}/paystack/webhook.</p>
         </div>)}
       {note && <p className="text-[13px] text-[#C13515] mt-1">{note}</p>}
     </div>);
