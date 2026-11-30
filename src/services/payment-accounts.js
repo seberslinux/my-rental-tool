@@ -42,7 +42,7 @@ async function accounts(propertyIds = null) {
 /** Connect a property to a Paystack account, once Paystack accepts the key. */
 async function connect(propertyId, { secretKey, accountName }) {
   const key = String(secretKey || '').trim();
-  if (!paystack.modeOf(key)) throw Object.assign(new Error('That is not a Paystack secret key (it starts sk_test_ or sk_live_)'), { status: 400 });
+  if (!paystack.modeOf(key)) throw Object.assign(new Error('That is not a Paystack secret or restricted key (it starts sk_live_, rk_live_, sk_test_ or rk_test_)'), { status: 400 });
   if (!accountName || !String(accountName).trim()) throw Object.assign(new Error('Say whose account it is, e.g. "Francesca"'), { status: 400 });
   await paystack.check(key);
   const { encrypted, iv } = encrypt(key);

@@ -50,8 +50,19 @@ async function check(key) {
   return true;
 }
 
-/** Test or live, from the key itself. */
-const modeOf = (key) => (/^sk_live_/.test(key || '') ? 'live' : /^sk_test_/.test(key || '') ? 'test' : null);
+/**
+ * Test or live, from the key itself. A secret key (sk_) or a restricted
+ * key (rk_) scoped to transactions read + write and balance read — all the
+ * app calls.
+ */
+const modeOf = (key) => (/^[sr]k_live_/.test(key || '') ? 'live' : /^[sr]k_test_/.test(key || '') ? 'test' : null);
+
+/**
+ * Whether the key can check a webhook. Paystack signs x-paystack-signature
+ * with the secret key only, never with a restricted key (Paystack docs,
+ * API keys and Webhooks, checked 30 Nov 2026).
+ */
+const signsWebhooks = (key) => /^sk_/.test(key || '');
 
 /** A webhook is the account's when its body, signed with that account's key, matches the header. */
 function validSignature(key, rawBody, signature) {
@@ -62,4 +73,4 @@ function validSignature(key, rawBody, signature) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-module.exports = { initialize, verify, check, modeOf, validSignature, setFetch };
+module.exports = { initialize, verify, check, modeOf, signsWebhooks, validSignature, setFetch };

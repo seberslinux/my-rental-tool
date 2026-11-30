@@ -96,13 +96,17 @@ pay.get('/:token/return', async (req, res) => {
 });
 
 // Each property's account sends its own webhooks; the payment's link says
-// which account, and that account's key must have signed the body.
+// which account. With a secret key, that key must have signed the body.
+// A restricted key cannot check a signature, so there the webhook is only
+// a prompt: settle() asks Paystack itself, with the property's own key,
+// and books only what Paystack says was paid in full — a forged event
+// changes nothing.
 webhook.post('/', async (req, res) => {
   const evt = req.body || {};
   const reference = evt.data && evt.data.reference;
   const link = reference ? await links.byReference(String(reference)).catch(() => null) : null;
   const key = link ? await keyFor(link.property_id) : null;
-  if (!paystack.validSignature(key, req.rawBody, req.get('x-paystack-signature'))) {
+  if (!link || !key || (paystack.signsWebhooks(key) && !paystack.validSignature(key, req.rawBody, req.get('x-paystack-signature')))) {
     // Not ours, or not signed by the account it claims: nothing to do either way.
     return res.status(link ? 401 : 200).end();
   }
