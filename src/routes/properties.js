@@ -924,6 +924,16 @@ router.put('/:id', async (req, res) => {
       values.push(req.body[f]);
     }
   }
+  // Check-in and check-out times, as HH:MM. They set the cleaning window
+  // and show on the booking page. Empty leaves the time as it is.
+  for (const f of ['check_in_time', 'check_out_time']) {
+    const v = req.body[f] === undefined || req.body[f] === null ? '' : String(req.body[f]).trim();
+    if (!v) continue;
+    const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(v);
+    if (!m) return res.status(400).json({ error: `${f === 'check_in_time' ? 'Check-in' : 'Check-out'} time must be HH:MM, e.g. 11:00` });
+    updates.push(`${f} = $${values.length + 1}`);
+    values.push(`${m[1].padStart(2, '0')}:${m[2]}`);
+  }
   if (updates.length > 0) {
     values.push(req.params.id);
     await run(`UPDATE properties SET ${updates.join(', ')} WHERE id = $${values.length}`, values);
