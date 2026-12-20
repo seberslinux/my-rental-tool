@@ -171,7 +171,7 @@ function shape(row) {
   };
 }
 
-async function createLink({ propertyId, checkIn, checkOut, adults = 2, children = 0, firstName, lastName = '', email, phone = null, amount, note = null, hours = DEFAULT_HOURS, createdBy = null, source = 'owner', plan = 'full', discountCodeId = null, discountCents = null }) {
+async function createLink({ propertyId, checkIn, checkOut, adults = 2, children = 0, firstName, lastName = '', email, phone = null, amount, note = null, hours = DEFAULT_HOURS, createdBy = null, source = 'owner', plan = 'full', discountCodeId = null, discountCents = null, heardFrom = null }) {
   const q = await quote({ propertyId, checkIn, checkOut });
   if (!q.available) throw fail(q.taken.length ? `Not available: ${q.taken.join(', ')}` : `No price in Smoobu for ${q.unpriced.join(', ')}`, 409);
   if (!firstName || !String(firstName).trim()) throw fail('The guest\'s first name is needed');
@@ -188,14 +188,14 @@ async function createLink({ propertyId, checkIn, checkOut, adults = 2, children 
   const row = await getOne(
     `INSERT INTO payment_links (token, property_id, check_in, check_out, adults, children, first_name, last_name, email, phone,
                                 amount_cents, airbnb_cents, currency, note, expires_at, created_by, source, plan, deposit_cents, balance_due,
-                                discount_code_id, discount_cents)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW() + make_interval(hours => $15), $16, $17, $18, $19, $20, $21, $22)
+                                discount_code_id, discount_cents, heard_from)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW() + make_interval(hours => $15), $16, $17, $18, $19, $20, $21, $22, $23)
      RETURNING ${PUBLIC_FIELDS}`,
     [token, propertyId, checkIn, checkOut, a, c, String(firstName).trim(), String(lastName || '').trim(), String(email).trim(),
       phone ? String(phone).trim() : null, Math.round(total * 100), Math.round(q.airbnb_total * 100), q.currency,
       note ? String(note).slice(0, 500) : null, h, createdBy, source === 'website' ? 'website' : 'owner',
       plan, terms ? Math.round(terms.deposit * 100) : null, terms ? terms.due : null,
-      discountCodeId, discountCodeId && discountCents ? Math.round(discountCents) : null]
+      discountCodeId, discountCodeId && discountCents ? Math.round(discountCents) : null, heardFrom || null]
   );
   return { ...shape(row), quote: q };
 }

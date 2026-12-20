@@ -23,6 +23,7 @@ const paystack = require('./paystack');
 const liveKey = async (propertyId) => paystack.modeOf(await keyFor(propertyId)) === 'live';
 const { getApiKeyForProperty } = require('./api-key-resolver');
 const codes = require('./discount-codes');
+const { HEARD_FROM } = require('./booking-extras');
 
 const DAY = 86400000;
 const HORIZON_DAYS = 365;
@@ -110,7 +111,7 @@ async function price(p, { checkIn, checkOut, adults = 2, children = 0, code = nu
 const publicPrice = (q) => ({ ...q, code: q.code ? { code: q.code.code, percent: q.code.percent, amount: q.code.amount } : null });
 
 /** The guest's booking: a payment link of their own, handed straight to Paystack. */
-async function reserve(p, { checkIn, checkOut, adults = 2, children = 0, firstName, lastName, email, phone, agreed, plan = 'full', code = null }, baseUrl) {
+async function reserve(p, { checkIn, checkOut, adults = 2, children = 0, firstName, lastName, email, phone, agreed, plan = 'full', code = null, heardFrom = null }, baseUrl) {
   if (p.booking_terms && !agreed) throw fail('Please accept the booking terms');
   const quoted = await price(p, { checkIn, checkOut, adults, children, code });
   if (!quoted.bookable) throw fail(quoted.reason, 409);
@@ -123,6 +124,7 @@ async function reserve(p, { checkIn, checkOut, adults = 2, children = 0, firstNa
     firstName, lastName, email, phone, amount: quoted.total, hours: LINK_HOURS, source: 'website',
     plan: plan === 'deposit' ? 'deposit' : 'full',
     discountCodeId: quoted.code ? quoted.code.id : null, discountCents: quoted.code ? quoted.code.amount * 100 : null,
+    heardFrom: HEARD_FROM.includes(heardFrom) ? heardFrom : null,
   });
   // Two checkouts with one code at the same moment: the first one made keeps it.
   if (quoted.code) {

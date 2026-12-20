@@ -9,6 +9,7 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const site = require('../services/website-booking');
+const { HEARD_FROM } = require('../services/booking-extras');
 const codes = require('../services/discount-codes');
 const { page, esc, baseUrl } = require('./pay');
 const reviews = require('../services/public-reviews');
@@ -115,6 +116,7 @@ router.get('/:slug', async (req, res) => {
     </div>
     <label class="field">Email (for your receipt)<input type="email" id="email" autocomplete="email" required></label>
     <label class="field">Mobile<input type="tel" id="phone" autocomplete="tel"></label>
+    <label class="field">How did you hear about us? (optional)<select id="heard"><option value=""></option>${HEARD_FROM.map((h) => `<option>${h}</option>`).join('')}</select></label>
     ${terms}
     <button type="submit" id="pay">Pay</button>
     <p class="warn" id="error"></p>
@@ -222,7 +224,7 @@ router.get('/:slug', async (req, res) => {
     fetch('/book/' + slug + '/reserve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
       check_in: inDate, check_out: outDate, adults: Number($('adults').value), children: Number($('children').value),
       first_name: $('first').value, last_name: $('last').value, email: $('email').value, phone: $('phone').value, agreed: hasTerms ? $('agreed').checked : true,
-      plan: plan, code: quote && quote.code ? code : null,
+      plan: plan, code: quote && quote.code ? code : null, heard_from: $('heard').value || null,
     }) }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
       if (res.ok && res.j.checkout_url) { toCheckout(res.j.checkout_url); return; }
       $('error').textContent = res.j.error || 'Could not start the payment.'; $('pay').disabled = false; $('pay').textContent = payText();
@@ -286,6 +288,7 @@ router.post('/:slug/reserve', reserveLimiter, async (req, res) => {
       checkIn: String(b.check_in || ''), checkOut: String(b.check_out || ''), adults: b.adults, children: b.children,
       firstName: b.first_name, lastName: b.last_name, email: b.email, phone: b.phone, agreed: Boolean(b.agreed),
       plan: b.plan === 'deposit' ? 'deposit' : 'full', code: b.code ? String(b.code) : null,
+      heardFrom: b.heard_from ? String(b.heard_from) : null,
     }, baseUrl(req)));
   } catch (err) { fail(res, err); }
 });
