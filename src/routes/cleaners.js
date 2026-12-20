@@ -2,7 +2,9 @@ const express = require('express');
 const router = express.Router();
 const { getAll, getOne, run, transaction, inParams } = require('../db/database');
 const crypto = require('crypto');
-const { requireRole } = require('../middleware/auth');
+const {
+  requireRole, scopeProperties, enforcePropertyScope, isPropertyInScope, denyIfOutOfScope,
+} = require('../middleware/auth');
 const { sendInviteLink } = require('../services/cleaner-notify');
 // One definition of who can work when, shared with assignment.
 const { loadAvailability, cleanerDayStatus, ymd, prettyDate } = require('../services/availability');
@@ -16,6 +18,37 @@ const { STILL_ON_SQL } = require('../services/job-life');
 // Long enough that an owner can send it at their convenience, short
 // enough that a link forwarded once and forgotten does not stay live.
 const INVITE_VALID_DAYS = 7;
+
+/**
+ * Property scoping, for the routes that deal in jobs and pay.
+ *
+ * None of this file was scoped. A property manager of one flat could read
+ * the completed cleans and pay of every other property through
+ * /pay-summary, every checkout and job through /calendar, and could
+ * assign or re-status jobs on properties that were not theirs. A
+ * `property_id` filter was honoured as given, so asking for somebody
+ * else's property simply worked.
+ *
+ * req.accessiblePropertyIds is null for an account that sees everything.
+ */
+router.use(scopeProperties);
+
+function parsePropertyIds(raw) {
+  if (!raw || raw === 'all') return null;
+  return String(raw).split(',').map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * Cleaner payments carry no property. One payment covers a cleaner's
+ * month, and a cleaner may work for more than one owner, so there is no
+ * honest way to show a scoped account its share of it. Only an account
+ * that sees every property may read or write them.
+ */
+function denyPaymentsIfScoped(req, res) {
+  if (req.accessiblePropertyIds === null) return false;
+  res.status(403).json({ error: 'Cleaner payments are not available to this account' });
+  return true;
+}
 
 // Get all cleaners with their assigned properties
 router.get('/', async (req, res) => {
@@ -69,7 +102,7 @@ router.get('/calendar', async (req, res) => {
   const links = await getAll('SELECT cleaner_id, property_id FROM cleaner_properties');
   const av = await loadAvailability(cleaners.map((c) => c.id));
 
-  const jobs = await getAll(
+  const allJobs = await getAll(
     `SELECT cj.id, cj.property_id, cj.cleaning_date, cj.status, cj.cleaner_id,
             cj.start_time, cj.end_time, cj.reason, cj.note,
             cj.started_at, cj.completed_at,
@@ -80,6 +113,11 @@ router.get('/calendar', async (req, res) => {
       WHERE cj.cleaning_date >= $1 AND cj.cleaning_date <= $2`,
     [from, to]
   );
+  // Every job still decides who is busy, because a cleaner at another
+  // owner's property that morning is not free. Only the caller's own are
+  // shown.
+  const inScope = (row) => isPropertyInScope(req, row.property_id);
+  const jobs = allJobs.filter(inScope);
 
   // Checkouts are what create the work. Blocks are excluded for the same
   // reason assignment excludes them: nobody slept there.
@@ -90,7 +128,7 @@ router.get('/calendar', async (req, res) => {
       WHERE b.check_out >= $1 AND b.check_out <= $2 AND b.status = 'confirmed'`,
     [from, to]
   );
-  const checkouts = checkoutRows.filter((b) => !isBlockedPlatform(b.platform));
+  const checkouts = checkoutRows.filter((b) => inScope(b) && !isBlockedPlatform(b.platform));
 
   // Arrivals too, because "before check-in" is only a thing you can ask
   // for on a day somebody actually arrives. Offering it on a day with no
@@ -120,14 +158,16 @@ router.get('/calendar', async (req, res) => {
       // their availability says. This counted them as free while
       // assignment would refuse them — the calendar promised a cleaner
       // who was already booked at the other property.
-      const committed = jobs.find(
+      const committed = allJobs.find(
         (j) => j.cleaner_id === c.id && ymd(j.cleaning_date) === key &&
         !['declined', 'cancelled'].includes(j.status)
       );
       const entry = {
         id: c.id, name: c.name,
-        reason: committed ? `already at ${committed.property_name}` : status.reason,
-        property_ids: links.filter((l) => l.cleaner_id === c.id).map((l) => l.property_id),
+        reason: committed ?
+          (inScope(committed) ? `already at ${committed.property_name}` : 'already at another property') :
+          status.reason,
+        property_ids: links.filter((l) => l.cleaner_id === c.id && inScope(l)).map((l) => l.property_id),
         /**
          * Whether this day was set, or is just the weekly pattern
          * showing through.
@@ -181,7 +221,7 @@ router.get('/calendar', async (req, res) => {
     });
   });
 
-  checkinRows.filter((b) => !isBlockedPlatform(b.platform)).forEach((b) => {
+  checkinRows.filter((b) => inScope(b) && !isBlockedPlatform(b.platform)).forEach((b) => {
     dayOf(ymd(b.check_in)).checkins.push({
       booking_id: b.smoobu_id, property_id: b.property_id, property_name: b.property_name,
     });
@@ -237,6 +277,8 @@ router.get('/:id/calendar', async (req, res) => {
     [cleaner.id, from, to]
   );
 
+  // A day booked anywhere is a booked day; only the caller's own jobs are
+  // listed.
   const bookedOn = new Set(jobs.map((j) => ymd(j.cleaning_date)));
   const days = {};
   for (let d = new Date(`${from}T00:00:00`); ymd(d) <= to; d.setDate(d.getDate() + 1)) {
@@ -263,7 +305,9 @@ router.get('/:id/calendar', async (req, res) => {
     cleaner,
     days,
     schedule,
-    jobs: jobs.map((j) => ({ ...j, cleaning_date: ymd(j.cleaning_date) })),
+    jobs: jobs
+      .filter((j) => isPropertyInScope(req, j.property_id))
+      .map((j) => ({ ...j, cleaning_date: ymd(j.cleaning_date) })),
   });
 });
 
@@ -288,13 +332,14 @@ router.get('/pay-summary', async (req, res) => {
        AND cj.cleaning_date BETWEEN $${paramIdx++} AND $${paramIdx++}`;
   const params = [startDate, endDate];
 
-  if (req.query.property_id && req.query.property_id !== 'all') {
-    const propIds = req.query.property_id.split(',').map(s => s.trim()).filter(Boolean);
-    if (propIds.length > 0) {
-      const placeholders = propIds.map(() => `$${paramIdx++}`).join(',');
-      sql += ` AND cj.property_id IN (${placeholders})`;
-      propIds.forEach(id => params.push(id));
-    }
+  // Narrowed to what the caller may see. A property asked for outside that
+  // is dropped rather than honoured, and nothing left means nothing shown.
+  const propIds = enforcePropertyScope(req, parsePropertyIds(req.query.property_id));
+  if (propIds) {
+    if (propIds.length === 0) return res.json({ month, cleaners: [], grand_total: 0 });
+    const placeholders = propIds.map(() => `$${paramIdx++}`).join(',');
+    sql += ` AND cj.property_id IN (${placeholders})`;
+    propIds.forEach(id => params.push(id));
   }
 
   sql += ' ORDER BY c.name ASC, cj.cleaning_date ASC';
@@ -340,6 +385,7 @@ router.get('/pay-summary', async (req, res) => {
 
 // List cleaner payments (optionally filtered by month and cleaner_id)
 router.get('/payments', async (req, res) => {
+  if (denyPaymentsIfScoped(req, res)) return;
   let paramIdx = 1;
   let sql = 'SELECT cp.*, c.name AS cleaner_name, c.phone AS cleaner_phone FROM cleaner_payments cp JOIN cleaners c ON cp.cleaner_id = c.id WHERE 1=1';
   const params = [];
@@ -360,6 +406,7 @@ router.get('/payments', async (req, res) => {
 
 // Create a cleaner payment
 router.post('/payments', async (req, res) => {
+  if (denyPaymentsIfScoped(req, res)) return;
   const { cleaner_id, month, amount, payment_method, notes } = req.body;
 
   if (!cleaner_id || !month || amount == null) {
@@ -377,6 +424,7 @@ router.post('/payments', async (req, res) => {
 
 // Mark a payment as paid
 router.patch('/payments/:paymentId/mark-paid', async (req, res) => {
+  if (denyPaymentsIfScoped(req, res)) return;
   const paidAt = new Date().toISOString();
   await run('UPDATE cleaner_payments SET paid_at = $1 WHERE id = $2', [paidAt, req.params.paymentId]);
 
@@ -387,6 +435,7 @@ router.patch('/payments/:paymentId/mark-paid', async (req, res) => {
 
 // Delete a payment
 router.delete('/payments/:paymentId', async (req, res) => {
+  if (denyPaymentsIfScoped(req, res)) return;
   const result = await run('DELETE FROM cleaner_payments WHERE id = $1', [req.params.paymentId]);
   if (result.rowCount === 0) return res.status(404).json({ error: 'Payment not found' });
   res.json({ deleted: true });
@@ -399,6 +448,8 @@ router.get('/available-for-date', async (req, res) => {
   if (!date) {
     return res.status(400).json({ error: 'date query param is required' });
   }
+
+  if (property_id && denyIfOutOfScope(req, res, property_id)) return;
 
   const dow = new Date(date + 'T12:00:00').getDay(); // day of week 0-6
 
@@ -555,6 +606,7 @@ router.post('/jobs/assign', async (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(cleaning_date))) {
     return res.status(400).json({ error: 'cleaning_date must be YYYY-MM-DD' });
   }
+  if (denyIfOutOfScope(req, res, property_id)) return;
   // The client hides past days, but the rule belongs here too: a job in
   // the past can never be started, because the window that governs
   // starting one closed before it was created.
@@ -811,6 +863,7 @@ router.delete('/:id', async (req, res) => {
 // Assign a cleaner to a property
 router.post('/:id/properties', async (req, res) => {
   const { property_id } = req.body;
+  if (denyIfOutOfScope(req, res, property_id)) return;
 
   try {
     await run('INSERT INTO cleaner_properties (cleaner_id, property_id) VALUES ($1, $2)', [
@@ -828,6 +881,7 @@ router.post('/:id/properties', async (req, res) => {
 
 // Remove a cleaner from a property
 router.delete('/:id/properties/:propertyId', async (req, res) => {
+  if (denyIfOutOfScope(req, res, req.params.propertyId)) return;
   await run('DELETE FROM cleaner_properties WHERE cleaner_id = $1 AND property_id = $2', [
     req.params.id,
     req.params.propertyId
@@ -1119,7 +1173,7 @@ router.get('/:id/jobs', async (req, res) => {
      ORDER BY cj.cleaning_date ASC`,
     [req.params.id]
   );
-  res.json(jobs);
+  res.json(jobs.filter((j) => isPropertyInScope(req, j.property_id)));
 });
 
 // Update cleaning job status
@@ -1129,6 +1183,10 @@ router.put('/jobs/:jobId/status', async (req, res) => {
   if (!['pending', 'confirmed', 'completed', 'ready'].includes(status)) {
     return res.status(400).json({ error: 'Invalid status' });
   }
+
+  const existing = await getOne('SELECT property_id FROM cleaning_jobs WHERE id = $1', [req.params.jobId]);
+  if (!existing) return res.status(404).json({ error: 'Job not found' });
+  if (denyIfOutOfScope(req, res, existing.property_id)) return;
 
   await run('UPDATE cleaning_jobs SET status = $1 WHERE id = $2', [status, req.params.jobId]);
   const job = await getOne('SELECT * FROM cleaning_jobs WHERE id = $1', [req.params.jobId]);
