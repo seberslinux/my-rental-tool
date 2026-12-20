@@ -7,6 +7,8 @@
 const { z } = require('zod');
 const { asUser } = require('./internal');
 const comparable = require('../pricing/comparable');
+const { registerPricing } = require('./pricing-tools');
+const { registerOperations } = require('./operations-tools');
 
 // One sentence every price tool carries, so an agent compares like with like.
 const DEFINITION = 'Prices are comparable_gross_nightly: what a guest pays on Airbnb per night, cleaning included and spread over the stay (2 nights unless stated), excluding Airbnb\'s guest service fee; compare only comparable_gross_nightly with comparable_gross_nightly, and read each figure\'s basis.';
@@ -242,6 +244,9 @@ function register(server, { app, userOf }) {
     const { links } = await call(extra, { url: '/api/payment-links' });
     return ok(links.filter((l) => !status || l.status === status).map((l) => ({ ...l, amount_basis: 'total for the stay the guest pays directly, cleaning included', url: guestUrl(l.token) })));
   });
+
+  registerPricing({ tool, call, ok, day, read });
+  registerOperations({ tool, call, ok, qs, read });
 }
 
 module.exports = { register };
