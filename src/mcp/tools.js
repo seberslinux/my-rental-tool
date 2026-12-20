@@ -20,6 +20,17 @@ const PROPERTY_FIELDS = ['id', 'name', 'max_guests', 'bedrooms', 'base_price', '
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 const guestUrl = (token) => `${(process.env.PUBLIC_BASE_URL || process.env.APP_URL || '').replace(/\/$/, '')}/pay/${token}`;
 
+const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || null;
+/** A booking a conversation is about, the way the tools give it: first name only, no contact details. */
+const stayOf = (b) => ({
+  booking_id: Number(b.smoobu_id), property_id: b.property_id, property: b.property, guest: firstName(b.guest_name),
+  check_in: b.check_in ? String(b.check_in).slice(0, 10) : null, check_out: b.check_out ? String(b.check_out).slice(0, 10) : null,
+  channel: b.platform || null, status: b.status || null, adults: b.adults ?? null, children: b.children ?? null,
+  channel_link: b.channel_link || null,
+});
+const messageOf = (m) => ({ id: m.id, from: m.from, at: m.at, subject: m.subject || undefined, text: m.empty ? null : m.text, ...(m.empty ? { note: 'Sent with no text Smoobu can show (often a photo) — open it on the channel' } : {}) });
+const bookingId = z.number().int().positive().describe('The booking\'s Smoobu id: booking_id from list_conversations');
+
 const ok = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 1) }] });
 const fail = (message) => ({ isError: true, content: [{ type: 'text', text: message }] });
 
@@ -174,6 +185,52 @@ function register(server, { app, userOf }) {
   }, async (a, extra) => {
     const link = await call(extra, { method: 'POST', url: '/api/payment-links', body: a });
     return ok({ ...link, url: guestUrl(link.token) });
+  });
+
+  tool('list_conversations', {
+    title: 'Guest conversations',
+    description: 'Recent guest conversations from Smoobu (every channel), newest activity first: booking_id, guest first name, property, stay dates, channel, the last message\'s first words and time (Smoobu\'s clock, YYYY-MM-DD HH:MM:SS), who wrote it (last_from: guest, you, or null when Smoobu does not say) and needs_reply (the guest wrote last). unread is the app\'s own badge: a guest message nobody has opened in the app. Use read_conversation for the whole thread. Smoobu sends the automated arrival, day 2, checkout and review messages itself; they show here as yours.',
+    inputSchema: {
+      property_id: z.number().int().optional().describe('One property; all of yours if left out'),
+      needs_reply: z.boolean().optional().describe('true: only conversations where the guest wrote last'),
+      limit: z.number().int().min(1).max(100).optional().describe('Default 20'),
+    },
+    annotations: { ...read, openWorldHint: true },
+  }, async ({ property_id, needs_reply, limit = 20 }, extra) => {
+    const { threads } = await call(extra, { url: `/api/messages/threads?${qs({ property_id })}` });
+    const rows = threads.map((t) => ({
+      booking_id: t.booking_id, guest: firstName(t.guest_name), property_id: t.property_id, property: t.property,
+      check_in: t.check_in, check_out: t.check_out, channel: t.channel,
+      last_message: t.latest.text, last_at: t.latest.at, last_from: t.latest.from, needs_reply: t.latest.from === 'guest', unread: t.unread,
+    })).filter((t) => !needs_reply || t.needs_reply);
+    return ok({ count: rows.length, conversations: rows.slice(0, limit) });
+  });
+
+  tool('read_conversation', {
+    title: 'Read a guest conversation',
+    description: 'The whole conversation of one booking through Smoobu, oldest first, both directions (from: guest or you, at: Smoobu\'s clock), with the booking: property, stay dates, channel, status, adults and children, and for Airbnb a link to the conversation on Airbnb. A message Smoobu holds no text for (usually a photo) has text null. Reading here does not mark it read in the app.',
+    inputSchema: { booking_id: bookingId },
+    annotations: { ...read, openWorldHint: true },
+  }, async ({ booking_id }, extra) => {
+    const { booking, messages } = await call(extra, { url: `/api/messages/${booking_id}?peek=1` });
+    const last = messages[messages.length - 1];
+    return ok({ booking: stayOf(booking), needs_reply: Boolean(last && last.from === 'guest'), messages: messages.map(messageOf) });
+  });
+
+  tool('reply_to_guest', {
+    title: 'Reply to a guest',
+    description: 'Sends a message to the guest of one booking, in its Smoobu conversation — it reaches the guest at once through the channel they booked on (Airbnb, Booking.com, email) and cannot be taken back. Before calling, show the user the exact text you will send and the guest and booking it goes to, and call only once they have said yes to that text; if they change it, show it again. Plain text, at most 2000 characters. For replies the user asks for only: Smoobu sends the automated arrival, day 2, checkout and review messages itself. Returns the conversation as Smoobu now holds it.',
+    inputSchema: {
+      booking_id: bookingId,
+      text: z.string().trim().min(1).max(2000).describe('The exact message the user approved, as it will reach the guest'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, async ({ booking_id, text }, extra) => {
+    const r = await call(extra, { method: 'POST', url: `/api/messages/${booking_id}`, body: { text } });
+    return ok({
+      sent: r.sent === true, booking: stayOf(r.booking), ...(r.warning ? { warning: r.warning } : {}),
+      messages: r.messages ? r.messages.slice(-5).map(messageOf) : null,
+    });
   });
 
   tool('list_payment_links', {
