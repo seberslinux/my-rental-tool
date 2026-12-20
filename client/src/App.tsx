@@ -21,6 +21,7 @@ import { UsersPage } from './components/UsersPage';
 import { TodoPage } from './components/TodoPage';
 import { RatesPage } from './components/RatesPage';
 import { DirectBookingPage } from './components/DirectBookingPage';
+import { MoneyPage } from './components/MoneyPage';
 import { MessagesPage } from './components/MessagesPage';
 
 /**
@@ -421,6 +422,8 @@ export function App() {
         return 'Competitors';
       case 'direct':
         return 'Direct bookings';
+      case 'money':
+        return 'Money';
       case 'messages':
         return 'Messages';
       case 'more':
@@ -683,6 +686,7 @@ export function App() {
         {activeTab === 'users' && <UsersPage />}
         {activeTab === 'todo' && <TodoPage propertyId={globalPropertyFilter} />}
         {activeTab === 'rates' && <RatesPage initialPropertyId={ratesProperty} />}
+        {activeTab === 'money' && <MoneyPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
         {activeTab === 'direct' && <DirectBookingPage initialPropertyId={globalPropertyFilter || undefined} isAdmin={userRole === 'admin'} />}
         {activeTab === 'peers' && <PeersPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
         {activeTab === 'messages' &&
