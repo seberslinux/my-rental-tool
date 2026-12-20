@@ -9,6 +9,7 @@ const { requireRole, scopeProperties, isPropertyInScope } = require('../middlewa
 const links = require('../services/payment-links');
 const accounts = require('../services/payment-accounts');
 const site = require('../services/website-booking');
+const codes = require('../services/discount-codes');
 const { bookingBaseUrl } = require('../middleware/booking-host');
 
 const router = express.Router();
@@ -102,6 +103,29 @@ router.put('/website/:propertyId', requireRole('admin'), async (req, res) => {
   try {
     const b = req.body || {};
     res.json(await site.saveSettings(id, { enabled: Boolean(b.enabled), slug: b.slug, terms: b.terms }));
+  } catch (err) { send(res, err); }
+});
+
+// Discount codes for returning guests: emailed with a link to the booking
+// page, never shown on the website. Admins only, like the website itself.
+router.get('/codes', requireRole('admin'), async (req, res) => {
+  try { res.json(await codes.list()); } catch (err) { send(res, err); }
+});
+
+router.post('/codes', requireRole('admin'), async (req, res) => {
+  try {
+    const b = req.body || {};
+    res.status(201).json(await codes.create({
+      label: b.label, percent: b.percent ?? codes.DEFAULT_PERCENT, maxUses: b.max_uses ?? 1, days: b.days ?? 365, createdBy: req.user.id,
+    }));
+  } catch (err) { send(res, err); }
+});
+
+router.post('/codes/:id/disable', requireRole('admin'), async (req, res) => {
+  try {
+    const c = await codes.disable(Number(req.params.id));
+    if (!c) return res.status(404).json({ error: 'Code not found' });
+    res.json(c);
   } catch (err) { send(res, err); }
 });
 

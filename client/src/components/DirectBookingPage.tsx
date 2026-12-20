@@ -183,6 +183,84 @@ function WebsiteRow({ w, name, onSaved }: { w: Website; name: string; onSaved: (
     </div>);
 }
 
+interface Code {
+  id: number; code: string; label: string | null; percent: number; max_uses: number;
+  expires_on: string; active: boolean; uses: number;
+}
+
+/**
+ * Discount codes for returning guests. Each one comes with a link per
+ * house that puts the code in for them; the website itself never mentions
+ * codes. Paste the link into the email to the guest.
+ */
+function CodesSection({ houses }: { houses: { slug: string; name: string }[] }) {
+  const [codes, setCodes] = useState<Code[]>([]);
+  const [label, setLabel] = useState('');
+  const [percent, setPercent] = useState('10');
+  const [error, setError] = useState('');
+  const [copied, setCopied] = useState('');
+  const load = useCallback(() => { apiGet<Code[]>('/api/payment-links/codes').then(setCodes).catch(() => setError('Could not load the codes.')); }, []);
+  useEffect(() => { load(); }, [load]);
+  const url = (slug: string, code: string) => `${guestBase}/book/${slug}?code=${encodeURIComponent(code)}`;
+  const copy = (key: string, text: string) => { navigator.clipboard?.writeText(text); setCopied(key); setTimeout(() => setCopied(''), 1500); };
+  const make = async () => {
+    setError('');
+    try {
+      await post<Code>('/api/payment-links/codes', { label: label.trim() || null, percent: Number(percent) });
+      setLabel(''); load();
+    } catch (e) { setError((e as Error).message); }
+  };
+  const off = async (c: Code) => {
+    try { await post(`/api/payment-links/codes/${c.id}/disable`); load(); } catch (e) { setError((e as Error).message); }
+  };
+  const state = (c: Code) => !c.active ? 'Switched off' : c.uses >= c.max_uses ? 'Used' : c.expires_on < new Date().toISOString().slice(0, 10) ? 'Expired' : null;
+  return (
+    <>
+      <div className={SECTION}>Returning-guest codes</div>
+      <div className={`${CARD} p-4 mb-6 grid gap-3`}>
+        <div className="text-[13px] text-[#717171]">
+          A code takes its discount off the website price, for one booking, within a year. Send the guest the link: it fills the code in for them. Codes are never shown on the website.
+        </div>
+        <div className="flex gap-2 items-end flex-wrap">
+          <div className="flex-1 min-w-[160px]">
+            <label className={LABEL}>Guest (only you see this)</label>
+            <input className={INPUT} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Anna Meyer" aria-label="Guest name for the code" />
+          </div>
+          <div className="w-[90px]">
+            <label className={LABEL}>Discount %</label>
+            <input className={INPUT} type="number" min={1} max={50} value={percent} onChange={(e) => setPercent(e.target.value)} aria-label="Discount percent" />
+          </div>
+          <button onClick={make} className="px-4 h-[40px] rounded-[8px] bg-[#222222] text-white text-[14px] font-semibold">New code</button>
+        </div>
+        {error && <div className="text-[13px] text-[#C13515]">{error}</div>}
+        {codes.length > 0 && <div className="divide-y divide-[#EBEBEB]">
+          {codes.map((c) => {
+            const st = state(c);
+            return (
+              <div key={c.id} className="py-2 text-[14px]">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <b className="font-mono">{c.code}</b>
+                  <span className="text-[#717171]">{c.percent}% · {c.label || 'no name'} · until {day(c.expires_on)}</span>
+                  {st && <span className="text-[12px] font-semibold px-2 py-0.5 rounded-full bg-[#F7F7F7] text-[#717171]">{st}</span>}
+                  {!st && <button onClick={() => off(c)} className="ml-auto text-[13px] underline text-[#717171]">Switch off</button>}
+                </div>
+                {!st && <div className="flex gap-3 mt-1 text-[13px] flex-wrap">
+                  {houses.map((h) => (
+                    <button key={h.slug} onClick={() => copy(`${c.id}-${h.slug}`, url(h.slug, c.code))} className="underline">
+                      {copied === `${c.id}-${h.slug}` ? 'Copied' : `Copy link: ${h.name}`}
+                    </button>
+                  ))}
+                  {houses.length === 0 && <span className="text-[#717171]">Switch a house on for the website to get a link.</span>}
+                </div>}
+              </div>
+            );
+          })}
+        </div>}
+      </div>
+    </>
+  );
+}
+
 export function DirectBookingPage({ initialPropertyId, isAdmin = false }: { initialPropertyId?: number; isAdmin?: boolean }) {
   const [properties, setProperties] = useState<{ id: number; name: string }[]>([]);
   const [links, setLinks] = useState<Link[]>([]);
@@ -344,6 +422,7 @@ export function DirectBookingPage({ initialPropertyId, isAdmin = false }: { init
           {website.map((w) => <WebsiteRow key={w.property_id} w={w} name={propertyName[w.property_id] || ''}
             onSaved={(saved) => setWebsite(website.map((x) => (x.property_id === saved.property_id ? saved : x)))} />)}
         </div>
+        <CodesSection houses={website.filter((w) => w.enabled).map((w) => ({ slug: w.slug, name: propertyName[w.property_id] || w.slug }))} />
       </>}
 
       <div className={SECTION}>Payment links</div>

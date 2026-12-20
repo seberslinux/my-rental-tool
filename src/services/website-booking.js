@@ -22,6 +22,7 @@ const { keyFor } = require('./payment-accounts');
 const paystack = require('./paystack');
 const liveKey = async (propertyId) => paystack.modeOf(await keyFor(propertyId)) === 'live';
 const { getApiKeyForProperty } = require('./api-key-resolver');
+const codes = require('./discount-codes');
 
 const DAY = 86400000;
 const HORIZON_DAYS = 365;
@@ -79,33 +80,58 @@ function checkStay(p, { checkIn, checkOut, adults, children }) {
   if (p.max_guests && a + c > Number(p.max_guests)) throw fail(`${p.name} sleeps up to ${p.max_guests}`);
 }
 
-/** The price of a stay as the guest sees it, or why it cannot be booked. */
-async function price(p, { checkIn, checkOut, adults = 2, children = 0 }) {
+/**
+ * The price of a stay as the guest sees it, or why it cannot be booked.
+ * A returning guest's code comes off the website price; a code that
+ * cannot be used leaves the price as it is and says why.
+ */
+async function price(p, { checkIn, checkOut, adults = 2, children = 0, code = null }) {
   checkStay(p, { checkIn, checkOut, adults, children });
   const q = await links.quote({ propertyId: p.id, checkIn, checkOut });
   const why = !q.available ? 'Those dates are not available'
     : q.below_min_stay ? `The minimum stay from that date is ${q.min_stay} nights` : null;
+  const c = await codes.check(code);
+  const off = c && c.id ? codes.amountOff(q.direct_total, c.percent) : 0;
+  const total = q.direct_total - off;
   // A deposit, when the stay is far enough off: half now, the rest later.
-  const terms = !why ? links.depositTerms(q.check_in, q.direct_total) : null;
+  const terms = !why ? links.depositTerms(q.check_in, total) : null;
   return {
     bookable: !why, reason: why,
     check_in: q.check_in, check_out: q.check_out, nights: q.nights,
-    total: q.direct_total, airbnb_total: q.airbnb_total, discount_percent: q.discount_percent, currency: q.currency,
+    total, airbnb_total: q.airbnb_total, discount_percent: q.discount_percent, currency: q.currency,
+    before_code: off ? q.direct_total : null,
+    code: c && c.id ? { code: c.code, percent: c.percent, amount: off, id: c.id } : null,
+    code_error: c && c.error ? c.error : null,
     deposit: terms ? { amount: terms.deposit, balance: terms.balance, due: terms.due, percent: terms.percent } : null,
   };
 }
 
+/** What the guest's browser may see of a price: not the code's row id. */
+const publicPrice = (q) => ({ ...q, code: q.code ? { code: q.code.code, percent: q.code.percent, amount: q.code.amount } : null });
+
 /** The guest's booking: a payment link of their own, handed straight to Paystack. */
-async function reserve(p, { checkIn, checkOut, adults = 2, children = 0, firstName, lastName, email, phone, agreed, plan = 'full' }, baseUrl) {
+async function reserve(p, { checkIn, checkOut, adults = 2, children = 0, firstName, lastName, email, phone, agreed, plan = 'full', code = null }, baseUrl) {
   if (p.booking_terms && !agreed) throw fail('Please accept the booking terms');
-  const quoted = await price(p, { checkIn, checkOut, adults, children });
+  const quoted = await price(p, { checkIn, checkOut, adults, children, code });
   if (!quoted.bookable) throw fail(quoted.reason, 409);
+  // The guest was shown the discount; a code that stopped working since
+  // must not quietly charge them the full price.
+  if (quoted.code_error) throw fail(quoted.code_error, 409);
   if (plan === 'deposit' && !quoted.deposit) throw fail('This stay is too soon for a deposit: it is paid in full when booked');
   const link = await links.createLink({
     propertyId: p.id, checkIn, checkOut, adults: Number(adults), children: Number(children || 0),
     firstName, lastName, email, phone, amount: quoted.total, hours: LINK_HOURS, source: 'website',
     plan: plan === 'deposit' ? 'deposit' : 'full',
+    discountCodeId: quoted.code ? quoted.code.id : null, discountCents: quoted.code ? quoted.code.amount * 100 : null,
   });
+  // Two checkouts with one code at the same moment: the first one made keeps it.
+  if (quoted.code) {
+    const max = (await getOne('SELECT max_uses FROM discount_codes WHERE id = $1', [quoted.code.id])).max_uses;
+    if ((await codes.usesOf(quoted.code.id, link.id)) >= max) {
+      await links.cancelLink(link.id).catch(() => {});
+      throw fail('That discount code has already been used, so the usual price applies.', 409);
+    }
+  }
   try {
     return { checkout_url: await links.startPayment(link.token, baseUrl), token: link.token };
   } catch (err) {
@@ -133,4 +159,4 @@ async function saveSettings(propertyId, { enabled, slug, terms }) {
   return settings(propertyId);
 }
 
-module.exports = { bySlug, availability, price, reserve, settings, saveSettings, slugify, MIN_LEAD_DAYS, HORIZON_DAYS };
+module.exports = { bySlug, availability, price, publicPrice, reserve, settings, saveSettings, slugify, MIN_LEAD_DAYS, HORIZON_DAYS };

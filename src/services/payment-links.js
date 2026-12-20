@@ -154,7 +154,8 @@ async function quote({ propertyId, checkIn, checkOut, discountPercent = DEFAULT_
 const PUBLIC_FIELDS = `id, token, property_id, to_char(check_in, 'YYYY-MM-DD') AS check_in, to_char(check_out, 'YYYY-MM-DD') AS check_out,
   adults, children, first_name, last_name, email, phone, amount_cents, airbnb_cents, currency, note, status,
   expires_at, paystack_reference, paid_at, smoobu_reservation_id, error, created_at, source,
-  plan, deposit_cents, to_char(balance_due, 'YYYY-MM-DD') AS balance_due, balance_reference, balance_paid_at, balance_reminded`;
+  plan, deposit_cents, to_char(balance_due, 'YYYY-MM-DD') AS balance_due, balance_reference, balance_paid_at, balance_reminded,
+  discount_cents, (SELECT dc.code FROM discount_codes dc WHERE dc.id = discount_code_id) AS discount_code`;
 
 /** An open or pending link past its expiry reads as expired. */
 function shape(row) {
@@ -166,10 +167,11 @@ function shape(row) {
     deposit: deposit ? row.deposit_cents / 100 : null,
     balance: deposit ? balanceCents(row) / 100 : null,
     balance_open: deposit && row.status === 'booked' && !row.balance_paid_at,
+    code_discount: row.discount_cents == null ? null : row.discount_cents / 100,
   };
 }
 
-async function createLink({ propertyId, checkIn, checkOut, adults = 2, children = 0, firstName, lastName = '', email, phone = null, amount, note = null, hours = DEFAULT_HOURS, createdBy = null, source = 'owner', plan = 'full' }) {
+async function createLink({ propertyId, checkIn, checkOut, adults = 2, children = 0, firstName, lastName = '', email, phone = null, amount, note = null, hours = DEFAULT_HOURS, createdBy = null, source = 'owner', plan = 'full', discountCodeId = null, discountCents = null }) {
   const q = await quote({ propertyId, checkIn, checkOut });
   if (!q.available) throw fail(q.taken.length ? `Not available: ${q.taken.join(', ')}` : `No price in Smoobu for ${q.unpriced.join(', ')}`, 409);
   if (!firstName || !String(firstName).trim()) throw fail('The guest\'s first name is needed');
@@ -185,13 +187,15 @@ async function createLink({ propertyId, checkIn, checkOut, adults = 2, children 
   const token = crypto.randomBytes(18).toString('base64url');
   const row = await getOne(
     `INSERT INTO payment_links (token, property_id, check_in, check_out, adults, children, first_name, last_name, email, phone,
-                                amount_cents, airbnb_cents, currency, note, expires_at, created_by, source, plan, deposit_cents, balance_due)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW() + make_interval(hours => $15), $16, $17, $18, $19, $20)
+                                amount_cents, airbnb_cents, currency, note, expires_at, created_by, source, plan, deposit_cents, balance_due,
+                                discount_code_id, discount_cents)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW() + make_interval(hours => $15), $16, $17, $18, $19, $20, $21, $22)
      RETURNING ${PUBLIC_FIELDS}`,
     [token, propertyId, checkIn, checkOut, a, c, String(firstName).trim(), String(lastName || '').trim(), String(email).trim(),
       phone ? String(phone).trim() : null, Math.round(total * 100), Math.round(q.airbnb_total * 100), q.currency,
       note ? String(note).slice(0, 500) : null, h, createdBy, source === 'website' ? 'website' : 'owner',
-      plan, terms ? Math.round(terms.deposit * 100) : null, terms ? terms.due : null]
+      plan, terms ? Math.round(terms.deposit * 100) : null, terms ? terms.due : null,
+      discountCodeId, discountCodeId && discountCents ? Math.round(discountCents) : null]
   );
   return { ...shape(row), quote: q };
 }
@@ -303,7 +307,7 @@ async function book(l, notify) {
       apartmentId: p.smoobu_id, channelId, arrivalDate: l.check_in, departureDate: l.check_out,
       firstName: l.first_name, lastName: l.last_name, email: l.email, phone: l.phone || undefined,
       adults: l.adults, children: l.children, price: l.amount, prepayment: deposit ? l.deposit : null,
-      notice: `${l.source === 'website' ? 'Booked on the website. ' : ''}${paidLine}${l.note ? ` ${l.note}` : ''}`,
+      notice: `${l.source === 'website' ? 'Booked on the website. ' : ''}${l.discount_code ? `Returning-guest code ${l.discount_code}: ${rand(l.code_discount, l.currency)} off. ` : ''}${paidLine}${l.note ? ` ${l.note}` : ''}`,
     }, apiKey);
     const id = res && (res.id || (res.reservation && res.reservation.id));
     await run(`UPDATE payment_links SET status = 'booked', smoobu_reservation_id = $2, error = NULL, updated_at = NOW() WHERE id = $1`, [l.id, id || null]);

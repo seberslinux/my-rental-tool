@@ -1202,6 +1202,25 @@ async function runMigrations() {
   await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS balance_paid_at TIMESTAMPTZ`);
   await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS balance_reminded INTEGER NOT NULL DEFAULT 0`);
 
+  // Discount codes for returning guests, emailed with a link to the
+  // booking page (services/discount-codes). A payment link records the
+  // code it was made with and the rands it took off.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS discount_codes (
+      id SERIAL PRIMARY KEY,
+      code TEXT NOT NULL UNIQUE,
+      label TEXT,
+      percent INTEGER NOT NULL DEFAULT 10 CHECK (percent BETWEEN 1 AND 50),
+      max_uses INTEGER NOT NULL DEFAULT 1,
+      expires_on DATE NOT NULL,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_by INTEGER,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS discount_code_id INTEGER REFERENCES discount_codes(id) ON DELETE SET NULL`);
+  await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS discount_cents INTEGER`);
+
   // Claude (MCP): the apps that registered to sign in, and the tokens
   // they hold for a person — kept as hashes, never the tokens themselves.
   await pool.query(`
