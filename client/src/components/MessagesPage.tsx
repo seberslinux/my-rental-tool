@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, RefreshCw, AlertCircle, Send, MessageCircle } from 'lucide-react';
+import { ArrowLeft, RefreshCw, AlertCircle, Send, MessageCircle, Sparkles } from 'lucide-react';
 import { apiGet, Unauthorized } from '../data/session';
 
 /**
@@ -31,6 +31,27 @@ interface Conversation {
     /** The conversation on the channel's own site, where photos still are. */
     channel_link?: {label: string;url: string;} | null;};
   messages: Message[];
+  /** Whether Claude is set up to draft and summarise. */
+  ai?: boolean;
+  summary?: Summary | null;
+}
+
+/** Claude's summary; stale once a message came after it. */
+interface Summary {text: string;through_message_id: number | null;at: string;stale?: boolean;}
+
+/** Something in [square brackets]: a placeholder Claude left for the host. */
+const PLACEHOLDER = /\[[^\]\n]{1,60}\]/;
+
+async function postJson<T>(url: string, body: unknown): Promise<{ok: true;data: T;} | {ok: false;error: string;}> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return { ok: false, error: data.error || 'That did not work. Try again.' };
+  return { ok: true, data };
 }
 
 const CARD = 'bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)]';
@@ -151,7 +172,21 @@ function ConversationView({ bookingId, onBack }: {bookingId: number;onBack: () =
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [drafting, setDrafting] = useState(false);
+  const [drafted, setDrafted] = useState(false);
+  const [summarising, setSummarising] = useState(false);
+  const [summaryError, setSummaryError] = useState('');
   const endRef = useRef<HTMLDivElement | null>(null);
+  const boxRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // The box grows with what is in it, so a drafted reply can be read
+  // whole before it is sent; past its ceiling it scrolls.
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    box.style.height = 'auto';
+    box.style.height = `${box.scrollHeight}px`;
+  }, [draft]);
 
   const load = useCallback(async () => {
     setFailed('');
@@ -165,9 +200,33 @@ function ConversationView({ bookingId, onBack }: {bookingId: number;onBack: () =
   useEffect(() => { load(); }, [load]);
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [convo]);
 
+  /** Claude drafts a reply; what is in the box is the host's instructions. */
+  const draftWithClaude = async () => {
+    setDrafting(true);
+    setError('');
+    const r = await postJson<{draft: string;}>(`/api/messages/${bookingId}/draft`, { instructions: draft.trim() });
+    setDrafting(false);
+    if (!r.ok) { setError(r.error); return; }
+    setDraft(r.data.draft);
+    setDrafted(true);
+  };
+
+  const summarise = async (refresh: boolean) => {
+    setSummarising(true);
+    setSummaryError('');
+    const r = await postJson<{summary: Summary;}>(`/api/messages/${bookingId}/summary`, { refresh });
+    setSummarising(false);
+    if (!r.ok) { setSummaryError(r.error); return; }
+    setConvo((c) => c ? { ...c, summary: r.data.summary } : c);
+  };
+
   const send = async () => {
     const text = draft.trim();
     if (!text) { setError('Write something first'); return; }
+    if (drafted && PLACEHOLDER.test(text)) {
+      setError('Fill in the parts in [square brackets] first.');
+      return;
+    }
     setSending(true);
     setError('');
     const res = await fetch(`/api/messages/${bookingId}`, {
@@ -184,6 +243,7 @@ function ConversationView({ bookingId, onBack }: {bookingId: number;onBack: () =
       return;
     }
     setDraft('');
+    setDrafted(false);
     if (body.messages) setConvo((c) => c ? { ...c, messages: body.messages } : c);else
     load();
   };
@@ -219,6 +279,34 @@ function ConversationView({ bookingId, onBack }: {bookingId: number;onBack: () =
             <button onClick={load} className="text-[13px] font-semibold text-[#FF385C]">Try again</button>
           </div>
         }
+        {convo?.ai && convo.messages.length > 0 &&
+        <div className={`${CARD} px-4 py-3`}>
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#FF385C] shrink-0" />
+              <span className="text-[13px] font-semibold text-[#222222] flex-1">Summary</span>
+              {convo.summary && !summarising &&
+            <button onClick={() => summarise(true)} className="text-[12px] font-semibold text-[#FF385C]">
+                  {convo.summary.stale ? 'Update' : 'Redo'}
+                </button>
+            }
+            </div>
+            {summarising ?
+          <p className="text-[13px] text-[#717171] mt-1.5">Claude is reading the conversation…</p> :
+          convo.summary ?
+          <>
+                <p className="text-[13px] text-[#222222] leading-snug mt-1.5 whitespace-pre-wrap">{convo.summary.text}</p>
+                {convo.summary.stale &&
+            <p className="text-[11px] text-[#B0B0B0] mt-1">New messages since this summary.</p>
+            }
+              </> :
+
+          <button onClick={() => summarise(false)} className="mt-1.5 text-[13px] font-semibold text-[#FF385C]">
+                Summarise with Claude
+              </button>
+          }
+            {summaryError && <p className="text-[12px] text-[#991B1B] mt-1">{summaryError}</p>}
+          </div>
+        }
         {convo && convo.messages.length === 0 &&
         <p className="text-[13px] text-[#717171] text-center py-6">No messages yet. Say hello.</p>
         }
@@ -252,21 +340,36 @@ function ConversationView({ bookingId, onBack }: {bookingId: number;onBack: () =
         {error && <p className="text-[12px] text-[#991B1B] mb-1.5 px-1">{error}</p>}
         <div className="flex items-end gap-2 lg:max-w-[860px]">
           <textarea
+            ref={boxRef}
             value={draft}
             onChange={(e) => { setDraft(e.target.value); if (error) setError(''); }}
-            placeholder="Write a reply"
+            placeholder={convo?.ai ? 'Write a reply, or a few words for Claude to draft' : 'Write a reply'}
             rows={1}
             maxLength={2000}
-            className="flex-1 resize-none rounded-[18px] border border-[#DDDDDD] px-3.5 py-2 text-[14px] leading-snug max-h-[120px]" />
+            className="flex-1 resize-none rounded-[18px] border border-[#DDDDDD] px-3.5 py-2 text-[14px] leading-snug max-h-[240px]" />
+          {convo?.ai &&
+          <button
+            onClick={draftWithClaude}
+            disabled={drafting || sending}
+            aria-label={draft.trim() ? 'Draft a reply with Claude from your notes' : 'Draft a reply with Claude'}
+            title={draft.trim() ? 'Draft a reply from your notes' : 'Draft a reply'}
+            className="shrink-0 w-[38px] h-[38px] rounded-full border border-[#DDDDDD] text-[#FF385C] flex items-center justify-center disabled:opacity-50">
+              <Sparkles className={`w-4 h-4 ${drafting ? 'animate-pulse' : ''}`} />
+            </button>
+          }
           <button
             onClick={send}
-            disabled={sending}
+            disabled={sending || drafting}
             aria-label="Send reply"
             className="shrink-0 w-[38px] h-[38px] rounded-full bg-[#FF385C] text-white flex items-center justify-center disabled:opacity-50">
             <Send className="w-4 h-4" />
           </button>
         </div>
-        <p className="text-[11px] text-[#B0B0B0] mt-1 px-1">Goes to the guest through the channel they booked on.</p>
+        <p className="text-[11px] text-[#B0B0B0] mt-1 px-1">
+          {drafting ? 'Claude is drafting…' :
+          drafted ? 'Drafted by Claude. Check it, and fill in anything in [brackets], before you send.' :
+          'Goes to the guest through the channel they booked on.'}
+        </p>
       </div>
     </div>);
 

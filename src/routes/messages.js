@@ -14,6 +14,7 @@ const { scopeProperties, denyIfOutOfScope } = require('../middleware/auth');
 const { getApiKeyForUser } = require('../services/api-key-resolver');
 const smoobu = require('../services/smoobu');
 const { conversation, threads, markRead, unreadCount } = require('../services/guest-messages');
+const ai = require('../services/ai-assist');
 
 /** Long enough for directions to the key box; short enough to be a message. */
 const MAX_LENGTH = 2000;
@@ -107,7 +108,7 @@ router.get('/:bookingId', async (req, res) => {
     const messages = await conversation(booking.smoobu_id, await getApiKeyForUser(req.user.id));
     const latest = messages.length ? messages[messages.length - 1].id : null;
     if (req.query.peek !== '1') await markRead(booking.smoobu_id, latest, booking.property_id);
-    res.json({ booking, messages });
+    res.json({ booking, messages, ai: ai.available(), summary: await ai.stored(booking.smoobu_id, latest) });
   } catch (err) {
     unreachable(res, err);
   }
@@ -145,6 +146,56 @@ router.post('/:bookingId', async (req, res) => {
   } catch (err) {
     // Sent, and the re-read failed. Say both, so nobody sends it twice.
     res.json({ sent: true, booking, messages: null, warning: 'Sent. Could not reload the conversation.' });
+  }
+});
+
+/** Claude's failure, or Smoobu's, as something a person can act on. */
+function aiFailed(res, err) {
+  if (err instanceof ai.AiError) return res.status(err.status).json({ error: err.message });
+  return unreachable(res, err);
+}
+
+/**
+ * A draft reply from Claude. Sends nothing: it goes back to the reply
+ * box for the host to check, change and send. Optional `instructions`
+ * are the host's own few words ("yes, 1pm is fine") to turn into a reply.
+ */
+router.post('/:bookingId/draft', async (req, res) => {
+  const instructions = String((req.body && req.body.instructions) || '').trim();
+  if (instructions.length > MAX_LENGTH) {
+    return res.status(400).json({ error: `Keep it under ${MAX_LENGTH} characters` });
+  }
+  if (!ai.available()) return res.status(503).json({ error: 'Claude is not set up yet. Add ANTHROPIC_API_KEY in Railway.' });
+  const booking = await bookingFor(req, res);
+  if (!booking) return;
+  try {
+    const messages = await conversation(booking.smoobu_id, await getApiKeyForUser(req.user.id));
+    const house = await getOne('SELECT booking_terms FROM properties WHERE id = $1', [booking.property_id]);
+    const draft = await ai.draftReply({
+      booking, messages, instructions,
+      houseNotes: house && house.booking_terms,
+      hostName: req.user.name,
+    });
+    res.json({ draft });
+  } catch (err) {
+    aiFailed(res, err);
+  }
+});
+
+/**
+ * Claude's summary of the conversation. Kept until a newer message
+ * arrives, so opening it twice costs one request; `refresh` makes a new one.
+ */
+router.post('/:bookingId/summary', async (req, res) => {
+  if (!ai.available()) return res.status(503).json({ error: 'Claude is not set up yet. Add ANTHROPIC_API_KEY in Railway.' });
+  const booking = await bookingFor(req, res);
+  if (!booking) return;
+  try {
+    const messages = await conversation(booking.smoobu_id, await getApiKeyForUser(req.user.id));
+    const made = await ai.summary({ booking, messages, refresh: Boolean(req.body && req.body.refresh) });
+    res.json({ summary: { ...made, stale: false } });
+  } catch (err) {
+    aiFailed(res, err);
   }
 });
 
