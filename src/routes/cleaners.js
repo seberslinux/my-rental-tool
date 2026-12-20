@@ -14,6 +14,8 @@ const { notify } = require('../services/notify');
 const { isBlockedPlatform } = require('../services/analytics-calc');
 // One definition of a job that is still somebody's commitment.
 const { STILL_ON_SQL } = require('../services/job-life');
+// Never `*`: the row holds the PIN hash. See that module.
+const { cleanerColumns } = require('../db/cleaner-columns');
 
 // Long enough that an owner can send it at their convenience, short
 // enough that a link forwarded once and forgotten does not stay live.
@@ -105,7 +107,7 @@ async function cleanerInScope(req, res, columns = 'id, name') {
 
 // Get all cleaners with their assigned properties
 router.get('/', async (req, res) => {
-  const all = await getAll('SELECT * FROM cleaners ORDER BY name ASC');
+  const all = await getAll(`SELECT ${cleanerColumns()} FROM cleaners ORDER BY name ASC`);
   const cleaners = [];
 
   for (const cleaner of all) {
@@ -517,14 +519,14 @@ router.get('/available-for-date', async (req, res) => {
   let cleaners;
   if (property_id) {
     cleaners = await getAll(
-      `SELECT c.* FROM cleaners c
+      `SELECT ${cleanerColumns('c')} FROM cleaners c
        JOIN cleaner_properties cp ON c.id = cp.cleaner_id
        WHERE cp.property_id = $1
        ORDER BY c.name ASC`,
       [property_id]
     );
   } else {
-    cleaners = await getAll('SELECT * FROM cleaners ORDER BY name ASC');
+    cleaners = await getAll(`SELECT ${cleanerColumns()} FROM cleaners ORDER BY name ASC`);
   }
 
   const available = [];
@@ -873,7 +875,7 @@ router.put('/:id', async (req, res) => {
     await run(`UPDATE cleaners SET ${updates.join(', ')} WHERE id = $${values.length}`, values);
   }
 
-  const updated = await getOne('SELECT * FROM cleaners WHERE id = $1', [req.params.id]);
+  const updated = await getOne(`SELECT ${cleanerColumns()} FROM cleaners WHERE id = $1`, [req.params.id]);
   if (!updated) return res.status(404).json({ error: 'Cleaner not found' });
   res.json(updated);
 });

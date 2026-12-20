@@ -10,6 +10,8 @@ const { loadAvailability, cleanerDayStatus, prettyDate } = require('./availabili
 // What cleaning a property needs, decided apart from who does it.
 const { planCleans, missingFrom } = require('./cleaning-plan');
 const { STILL_ON_SQL } = require('./job-life');
+// Never `*`: the row holds the PIN hash. See that module.
+const { cleanerColumns } = require('../db/cleaner-columns');
 
 // Run cleaner assignment for a specific property and checkout date
 // booking: { id, smoobu_id, property_id, check_out, check_in_next, num_guests_next, guest_name_next }
@@ -71,7 +73,7 @@ async function assignInternal(property, cleaningDate, reason, bookingId, nextBoo
   // rather send comes first; everybody sits at 0 until somebody says
   // otherwise, which is the arbitrary order this had before.
   const assignedCleaners = await getAll(
-    `SELECT c.* FROM cleaners c
+    `SELECT ${cleanerColumns('c')} FROM cleaners c
      JOIN cleaner_properties cp ON c.id = cp.cleaner_id
      WHERE cp.property_id = $1
      ORDER BY cp.priority ASC, c.name ASC`,
