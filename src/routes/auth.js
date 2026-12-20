@@ -85,7 +85,9 @@ router.post('/cleaner-login', async (req, res) => {
   // The table holds one row per person, so scanning it and comparing
   // normalised forms costs nothing and keeps a single definition of what
   // makes two numbers equal.
-  const candidates = await getAll('SELECT * FROM cleaners');
+  // The one read of `pin` in the app, and it never leaves this handler:
+  // signInAsCleaner answers with id, name and phone only.
+  const candidates = await getAll('SELECT id, name, phone, pin FROM cleaners');
   const matches = candidates.filter((c) => samePhone(c.phone, phone));
   if (matches.length === 0) return res.status(401).json({ error: 'Invalid phone or PIN' });
   // Two rows normalising to one number is a data fault, not a login.
@@ -149,7 +151,7 @@ router.post('/invite/:token', async (req, res) => {
   );
   if (!claimed) return res.status(404).json({ error: 'This invitation is no longer valid' });
 
-  const cleaner = await getOne('SELECT * FROM cleaners WHERE id = $1', [claimed.cleaner_id]);
+  const cleaner = await getOne('SELECT id, name, phone FROM cleaners WHERE id = $1', [claimed.cleaner_id]);
   if (!cleaner) return res.status(404).json({ error: 'This invitation is no longer valid' });
 
   await run('UPDATE cleaners SET pin = $1 WHERE id = $2', [bcrypt.hashSync(pin, 10), cleaner.id]);
@@ -165,7 +167,7 @@ router.post('/cleaner-token', async (req, res) => {
   const row = await getOne('SELECT * FROM ical_tokens WHERE token = $1', [token]);
   if (!row) return res.status(401).json({ error: 'Invalid or expired token' });
 
-  const cleaner = await getOne('SELECT * FROM cleaners WHERE id = $1', [row.cleaner_id]);
+  const cleaner = await getOne('SELECT id, name, phone FROM cleaners WHERE id = $1', [row.cleaner_id]);
   if (!cleaner) return res.status(401).json({ error: 'Cleaner not found' });
 
   return signInAsCleaner(req, res, cleaner, 'token');

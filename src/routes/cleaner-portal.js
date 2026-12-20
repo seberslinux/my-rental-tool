@@ -13,16 +13,18 @@ const { notify, recentForCleaner } = require('../services/notify');
 const { ymd } = require('../services/cleaning-status');
 // Three things typed into one box are three things to tick off.
 const { splitItems } = require('../services/list-text');
+// Never `*`: the row holds the PIN hash, and /me sends it back whole.
+const { cleanerColumns } = require('../db/cleaner-columns');
 
 // Resolve the cleaner record for the logged-in user
 async function getMyCleanerRecord(req) {
   // PIN-auth cleaner session (phone+PIN login)
   if (req.session && req.session.cleanerId) {
-    return await getOne('SELECT * FROM cleaners WHERE id = $1', [req.session.cleanerId]) || null;
+    return await getOne(`SELECT ${cleanerColumns()} FROM cleaners WHERE id = $1`, [req.session.cleanerId]) || null;
   }
   // Passport-auth cleaner (email match)
   if (!req.user) return null;
-  return await getOne('SELECT * FROM cleaners WHERE email = $1', [req.user.email]) || null;
+  return await getOne(`SELECT ${cleanerColumns()} FROM cleaners WHERE email = $1`, [req.user.email]) || null;
 }
 
 async function requireCleaner(req, res, next) {
