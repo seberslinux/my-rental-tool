@@ -10,6 +10,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const site = require('../services/website-booking');
 const { page, esc, baseUrl } = require('./pay');
+const reviews = require('../services/public-reviews');
 
 /** The website's origins (WEBSITE_URL, with and without www), allowed to show the booking page. */
 function websiteOrigins() {
@@ -210,6 +211,19 @@ router.get('/:slug', async (req, res) => {
     console.error('book page:', err.message);
     res.status(500).send(page('Something went wrong', '<div class="card"><h1>Something went wrong</h1><p class="muted">Please try again in a moment.</p></div>'));
   }
+});
+
+// The latest five-star reviews, for the website's pages to show. Public,
+// readable from the website's own origin, cached for an hour.
+router.get('/:slug/reviews', async (req, res) => {
+  try {
+    const p = await site.bySlug(req.params.slug);
+    const origin = req.get('origin');
+    if (origin && websiteOrigins().includes(origin)) { res.set('Access-Control-Allow-Origin', origin); res.set('Vary', 'Origin'); }
+    if (!p) return res.status(404).json({ error: 'Not available' });
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.json(await reviews.forWebsite(p.id, { limit: Number(req.query.limit) || 6 }));
+  } catch (err) { fail(res, err); }
 });
 
 router.get('/:slug/availability', async (req, res) => {

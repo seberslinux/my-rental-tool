@@ -362,4 +362,30 @@ cron.schedule('30 8 * * *', async () => {
   }
 });
 
+/**
+ * Mondays 06:00 (04:00 UTC): the listings' reviews, fetched again.
+ *
+ * They were only ever fetched when somebody pressed sync, and the website
+ * now shows the latest ones (services/public-reviews), so they must keep
+ * up by themselves. Each run is one Apify scrape per listing; weekly keeps
+ * that cost small, and a new review reaches the website within a week.
+ * One property failing does not stop the others.
+ */
+cron.schedule('0 4 * * 1', async () => {
+  try {
+    const { syncReviewsForProperty } = require('../services/apify-reviews');
+    const props = await getAll(`SELECT id, name FROM properties WHERE COALESCE(airbnb_url, '') <> '' OR COALESCE(booking_url, '') <> ''`);
+    for (const p of props) {
+      try {
+        const r = await syncReviewsForProperty(p.id);
+        console.log(`Reviews ${p.name}: ${r.airbnb} Airbnb, ${r.booking} Booking.com.`);
+      } catch (err) {
+        console.error(`Reviews ${p.name}: ${err.message}`);
+      }
+    }
+  } catch (err) {
+    console.error(`Reviews cron error: ${err.message}`);
+  }
+});
+
 console.log('Cron jobs scheduled (SAST/UTC+2).');
