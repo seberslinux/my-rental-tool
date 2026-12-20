@@ -140,6 +140,7 @@ function buildApp({
   app.use('/api/settings', require('./routes/settings'));
   app.use('/api/health', require('./routes/health'));
   app.use('/api/messages', require('./routes/messages'));
+  app.use('/api/auto-message-texts', require('./routes/auto-message-texts'));
   app.use('/api/peers', require('./routes/peers'));
   app.use('/api/payment-links', require('./routes/payment-links'));
   app.use('/api/admin', require('./routes/admin'));

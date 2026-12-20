@@ -235,6 +235,35 @@ function register(server, { app, userOf }) {
     });
   });
 
+  tool('list_auto_message_texts', {
+    title: 'Texts in the automated messages',
+    description: 'Smoobu sends the automated guest messages (booking confirmation, day before arrival, day 2, after checkout) from templates kept in Smoobu, and Smoobu\'s API cannot read or change a template or when it is sent — that is done in Smoobu itself. What can be changed from here are custom placeholders: named texts a template inserts (e.g. the Wi-Fi password, the key box code, parking directions), for the whole account, one property or one booking, with a translation per language. This lists them: id, key, value (the default text), applies_to (account, property or booking), translations, and whether you may change it. A placeholder only changes a message if its template uses that key.',
+    inputSchema: { property_id: z.number().int().optional().describe('Only this property\'s (and account-wide) texts') },
+    annotations: { ...read, openWorldHint: true },
+  }, async ({ property_id }, extra) => ok(await call(extra, { url: `/api/auto-message-texts?${qs({ property_id })}` })));
+
+  tool('set_auto_message_text', {
+    title: 'Change a text in the automated messages',
+    description: 'Changes one custom placeholder\'s text in Smoobu — its default, or one language\'s translation (locale) — so every automated message whose template uses it says the new text from then on, to every guest it applies to. Show the user the key, where it applies and the exact new text, and call only once they have said yes to it.',
+    inputSchema: {
+      id: z.number().int().positive().describe('From list_auto_message_texts'),
+      value: z.string().max(2000).describe('The exact new text the user approved'),
+      locale: z.string().regex(/^[a-z]{2}(_[A-Z]{2})?$/).optional().describe('A language code such as en or de to change only that translation; left out, the default text'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  }, async ({ id, value, locale }, extra) => ok(await call(extra, { method: 'PUT', url: `/api/auto-message-texts/${id}`, body: { value, locale } })));
+
+  tool('add_auto_message_text', {
+    title: 'Add a text for the automated messages',
+    description: 'Adds a custom placeholder in Smoobu for one property (or, left out, the whole account). It changes no message until a template in Smoobu uses its key, which the user does in Smoobu itself; say so. Confirm the key, where it applies and the text with the user before calling.',
+    inputSchema: {
+      key: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{1,49}$/).describe('e.g. wifi_password'),
+      value: z.string().max(2000),
+      property_id: z.number().int().optional().describe('Left out: the whole account'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, async (a, extra) => ok(await call(extra, { method: 'POST', url: '/api/auto-message-texts', body: a })));
+
   tool('list_payment_links', {
     title: 'Payment links',
     description: 'Payment links and website bookings: guest, dates, amount, status (open, pending, booked, paid but not booked, expired, cancelled) and where each one came from.',

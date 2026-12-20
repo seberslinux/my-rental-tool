@@ -34,6 +34,9 @@ let dailyRatesFixture = {};
 // and the thread list Smoobu would return.
 let messagesFixture = {};
 let threadsFixture = [];
+// Custom placeholders, and their translations keyed by placeholder id.
+let placeholdersFixture = [];
+let translationsFixture = {};
 
 // Every mocked side-effectful call is appended here so tests can assert on
 // what was invoked. Reset per test via `mockSmoobu.reset()`.
@@ -44,6 +47,9 @@ const calls = {
   unblockDates: [],
   sendGuestMessage: [],
   sendMessageToGuest: [],
+  createCustomPlaceholder: [],
+  updateCustomPlaceholder: [],
+  setPlaceholderTranslation: [],
 };
 
 function reset() {
@@ -53,6 +59,8 @@ function reset() {
   dailyRatesFixture = {};
   messagesFixture = {};
   threadsFixture = [];
+  placeholdersFixture = [];
+  translationsFixture = {};
   failWith = null;
   calls.setRates.length = 0;
   calls.setRatesForDates.length = 0;
@@ -60,6 +68,9 @@ function reset() {
   calls.unblockDates.length = 0;
   calls.sendGuestMessage.length = 0;
   calls.sendMessageToGuest.length = 0;
+  calls.createCustomPlaceholder.length = 0;
+  calls.updateCustomPlaceholder.length = 0;
+  calls.setPlaceholderTranslation.length = 0;
   // Re-install stubs each reset in case a previous test replaced them.
   smoobu.getBookings = async ({ page = 1 } = {}) => {
     if (failWith && (!failWith.name || failWith.name === 'getBookings')) throw failWith.error;
@@ -126,6 +137,40 @@ function reset() {
     list.push({ id: nextId, type: 2, subject, message: messageBody, messageHtml: '' });
     return { status: 201, title: 'Resource created successfully', detail: '' };
   };
+  const fails = (name) => failWith && (!failWith.name || failWith.name === name);
+  smoobu.getCustomPlaceholders = async () => {
+    if (fails('getCustomPlaceholders')) throw failWith.error;
+    return placeholdersFixture.map((p) => ({ ...p }));
+  };
+  smoobu.getCustomPlaceholder = async (id) => {
+    const found = placeholdersFixture.find((p) => Number(p.id) === Number(id));
+    if (!found) throw Object.assign(new Error('Not found'), { response: { status: 404 } });
+    return { ...found };
+  };
+  smoobu.createCustomPlaceholder = async (body) => {
+    if (fails('createCustomPlaceholder')) throw failWith.error;
+    calls.createCustomPlaceholder.push(body);
+    const id = placeholdersFixture.reduce((m, p) => Math.max(m, Number(p.id)), 0) + 1;
+    placeholdersFixture.push({ id, key: body.key, defaultValue: body.defaultValue, type: body.type ?? null, foreignId: body.foreignId ?? null });
+    return { status: 201, title: 'Resource created successfully', detail: { id } };
+  };
+  smoobu.updateCustomPlaceholder = async (id, body) => {
+    if (fails('updateCustomPlaceholder')) throw failWith.error;
+    calls.updateCustomPlaceholder.push({ id, ...body });
+    const found = placeholdersFixture.find((p) => Number(p.id) === Number(id));
+    Object.assign(found, { key: body.key, defaultValue: body.defaultValue });
+    return { status: 200, title: 'Resource updated successfully', detail: '' };
+  };
+  smoobu.getPlaceholderTranslations = async (id) => (translationsFixture[id] || []).map((t) => ({ ...t }));
+  smoobu.setPlaceholderTranslation = async (id, translationId, { locale, value }) => {
+    if (fails('setPlaceholderTranslation')) throw failWith.error;
+    calls.setPlaceholderTranslation.push({ id, translationId, locale, value });
+    const list = translationsFixture[id] || (translationsFixture[id] = []);
+    const existing = list.find((t) => Number(t.id) === Number(translationId));
+    if (existing) existing.value = value;
+    else list.push({ id: 100 + list.length, locale, value });
+    return { status: translationId ? 200 : 201 };
+  };
   smoobu.sendGuestMessage = async (reservationId, subject, messageBody) => {
     calls.sendGuestMessage.push({ reservationId, subject, messageBody });
     return { ok: true };
@@ -165,6 +210,12 @@ function setThreads(list) {
   threadsFixture = list || [];
 }
 
+/** Custom placeholders as Smoobu would list them, and their translations by placeholder id. */
+function setPlaceholders(list, translations = {}) {
+  placeholdersFixture = (list || []).map((p) => ({ ...p }));
+  translationsFixture = JSON.parse(JSON.stringify(translations));
+}
+
 function setProperties(apartments) {
   propertiesFixture = apartments;
 }
@@ -199,6 +250,7 @@ module.exports = {
   setDailyRates,
   setMessages,
   setThreads,
+  setPlaceholders,
   setProperties,
   setPropertyDetails,
   makeFail,
