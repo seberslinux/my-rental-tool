@@ -13,6 +13,7 @@ const { HEARD_FROM } = require('../services/booking-extras');
 const codes = require('../services/discount-codes');
 const { page, esc, baseUrl } = require('./pay');
 const reviews = require('../services/public-reviews');
+const analytics = require('../services/site-analytics');
 
 /** The website's origins (WEBSITE_URL, with and without www), allowed to show the booking page. */
 function websiteOrigins() {
@@ -136,6 +137,22 @@ router.get('/:slug', async (req, res) => {
     if (window.ResizeObserver) new ResizeObserver(sendHeight).observe(document.body);
     window.addEventListener('load', sendHeight); sendHeight();
   }
+  // The visitor counter (src/services/site-analytics.js): what the guest
+  // does here, never who they are. Inside the website's frame the website
+  // has counted the visit; opened on its own, this page counts it.
+  function count(kind, extra) {
+    try {
+      var msg = { k: kind, h: slug, p: location.pathname };
+      for (var k in extra) msg[k] = extra[k];
+      var body = JSON.stringify(msg);
+      if (navigator.sendBeacon) navigator.sendBeacon('/book/visit', new Blob([body], { type: 'text/plain' }));
+      else fetch('/book/visit', { method: 'POST', body: body, keepalive: true });
+    } catch (e) { /* never in the guest's way */ }
+  }
+  if (!embed) {
+    var qs = new URLSearchParams(location.search);
+    count('pageview', { r: document.referrer, us: qs.get('utm_source'), um: qs.get('utm_medium'), uc: qs.get('utm_campaign'), g: qs.get('gclid') ? 1 : null, f: qs.get('fbclid') ? 1 : null });
+  }
   // Paystack's checkout opens as the whole page, never inside the website's frame.
   function toCheckout(url) {
     if (!embed) { window.location.href = url; return; }
@@ -194,6 +211,7 @@ router.get('/:slug', async (req, res) => {
       if (!res.ok) { $('price').innerHTML = '<span class="warn">' + (res.j.error || 'Not available') + '</span>'; $('form').className = 'hide'; return; }
       quote = res.j;
       if (!quote.bookable) { $('price').innerHTML = '<span class="warn">' + quote.reason + '</span>'; $('form').className = 'hide'; return; }
+      count('select_dates');
       var d = quote.deposit;
       var stay = quote.nights + ' night' + (quote.nights === 1 ? '' : 's') + ', cleaning included';
       $('price').innerHTML = (quote.code
@@ -226,7 +244,7 @@ router.get('/:slug', async (req, res) => {
       first_name: $('first').value, last_name: $('last').value, email: $('email').value, phone: $('phone').value, agreed: hasTerms ? $('agreed').checked : true,
       plan: plan, code: quote && quote.code ? code : null, heard_from: $('heard').value || null,
     }) }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
-      if (res.ok && res.j.checkout_url) { toCheckout(res.j.checkout_url); return; }
+      if (res.ok && res.j.checkout_url) { count('begin_checkout'); toCheckout(res.j.checkout_url); return; }
       $('error').textContent = res.j.error || 'Could not start the payment.'; $('pay').disabled = false; $('pay').textContent = payText();
     }).catch(function () { $('error').textContent = 'Could not start the payment. Please try again.'; $('pay').disabled = false; });
   };
@@ -247,6 +265,24 @@ router.get('/:slug', async (req, res) => {
     console.error('book page:', err.message);
     res.status(500).send(page('Something went wrong', '<div class="card"><h1>Something went wrong</h1><p class="muted">Please try again in a moment.</p></div>'));
   }
+});
+
+// The website's visitor counter. The website and the booking page send
+// what a visitor does here (navigator.sendBeacon, so a text/plain body);
+// see src/services/site-analytics.js. Always 204: a counter never breaks a page.
+router.post('/visit', express.text({ type: '*/*', limit: '4kb' }), async (req, res) => {
+  const origin = req.get('origin');
+  if (origin && websiteOrigins().includes(origin)) { res.set('Access-Control-Allow-Origin', origin); res.set('Vary', 'Origin'); }
+  let b = null;
+  try { b = typeof req.body === 'string' ? JSON.parse(req.body) : req.body; } catch { /* not ours */ }
+  if (b && typeof b === 'object') {
+    await analytics.record({
+      kind: b.k, path: b.p, house: b.h, referrer: b.r,
+      utm_source: b.us, utm_medium: b.um, utm_campaign: b.uc, gclid: b.g, fbclid: b.f,
+      ip: req.ip, ua: req.get('user-agent'),
+    }).catch((err) => console.error('visit:', err.message));
+  }
+  res.status(204).end();
 });
 
 // The latest five-star reviews, for the website's pages to show. Public,
@@ -289,6 +325,8 @@ router.post('/:slug/reserve', reserveLimiter, async (req, res) => {
       firstName: b.first_name, lastName: b.last_name, email: b.email, phone: b.phone, agreed: Boolean(b.agreed),
       plan: b.plan === 'deposit' ? 'deposit' : 'full', code: b.code ? String(b.code) : null,
       heardFrom: b.heard_from ? String(b.heard_from) : null,
+      // Where this guest's visit to the website came from today, if we saw it.
+      visitSource: await analytics.sourceOf(req.ip, req.get('user-agent')).catch(() => null),
     }, baseUrl(req)));
   } catch (err) { fail(res, err); }
 });

@@ -23,6 +23,7 @@ import { RatesPage } from './components/RatesPage';
 import { DirectBookingPage } from './components/DirectBookingPage';
 import { MoneyPage } from './components/MoneyPage';
 import { BookingsPage } from './components/BookingsPage';
+import { WebsitePage } from './components/WebsitePage';
 import { MessagesPage } from './components/MessagesPage';
 
 /**
@@ -427,6 +428,8 @@ export function App() {
         return 'Money';
       case 'bookings':
         return 'Bookings';
+      case 'website':
+        return 'Website';
       case 'messages':
         return 'Messages';
       case 'more':
@@ -690,6 +693,7 @@ export function App() {
         {activeTab === 'todo' && <TodoPage propertyId={globalPropertyFilter} />}
         {activeTab === 'rates' && <RatesPage initialPropertyId={ratesProperty} />}
         {activeTab === 'money' && <MoneyPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
+        {activeTab === 'website' && <WebsitePage />}
         {activeTab === 'bookings' &&
         <BookingsPage
           propertyId={globalPropertyFilter}
@@ -707,7 +711,7 @@ export function App() {
           propertyId={globalPropertyFilter} />
         }
         {activeTab === 'smoobu' && <SmoobuConnectionPage isAdmin={userRole === 'admin'} />}
-        {activeTab === 'more' && <MorePage onNavigate={setActiveTab} onLogout={() => { setIsLoggedIn(false); setDataLoaded(false); }} />}
+        {activeTab === 'more' && <MorePage onNavigate={setActiveTab} isAdmin={userRole === 'admin'} onLogout={() => { setIsLoggedIn(false); setDataLoaded(false); }} />}
         </div>
       </main>
 

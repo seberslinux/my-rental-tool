@@ -3,6 +3,7 @@ import { NotificationSetting } from './NotificationSetting';
 import {
   ChevronRight,
   List as ListIcon,
+  Globe,
   Home,
   DollarSign,
   Wrench,
@@ -18,8 +19,10 @@ import {
 interface MorePageProps {
   onNavigate?: (tab: string) => void;
   onLogout?: () => void;
+  /** The Website page is the whole business's numbers: admins only. */
+  isAdmin?: boolean;
 }
-export function MorePage({ onNavigate, onLogout }: MorePageProps) {
+export function MorePage({ onNavigate, onLogout, isAdmin = false }: MorePageProps) {
   const handleLogout = async () => {
     try {
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
@@ -98,6 +101,20 @@ export function MorePage({ onNavigate, onLogout }: MorePageProps) {
             </div>
             <ChevronRight className="w-3.5 h-3.5 text-[#B0B0B0] shrink-0" strokeWidth={2} />
           </div>
+
+          {isAdmin &&
+          <div
+            className="flex items-center gap-3 p-3 px-4 min-h-[48px] active:bg-[#F7F7F7] cursor-pointer border-t border-[#F0F0F0]"
+            onClick={() => onNavigate && onNavigate('website')}>
+            <div className="w-[30px] h-[30px] rounded-[7px] bg-[#0A84FF] flex items-center justify-center shrink-0 text-white">
+              <Globe className="w-4 h-4" strokeWidth={2} />
+            </div>
+            <div className="flex-1 text-[16px] font-normal text-[#222222]">
+              Website
+            </div>
+            <ChevronRight className="w-3.5 h-3.5 text-[#B0B0B0] shrink-0" strokeWidth={2} />
+          </div>
+          }
 
           <div
             className="flex items-center gap-3 p-3 px-4 min-h-[48px] active:bg-[#F7F7F7] cursor-pointer border-t border-[#F0F0F0]"
