@@ -79,10 +79,21 @@ const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || '';
  * 'balance'.
  */
 async function payouts(propertyIds, { today, from, to }) {
+  const { currency, items } = await stayItems(propertyIds, { today, stayFrom: addDays(from, -60), stayTo: addDays(to, 60) });
+  return { currency, items: items.filter((p) => p.status === 'overdue' || (p.date >= from && p.date <= to)).sort((a, b) => a.date.localeCompare(b.date)) };
+}
+
+/**
+ * The money of every confirmed stay overlapping stayFrom..stayTo: each
+ * payment as `payouts` describes it, unfiltered by date, plus each stay
+ * itself (keyed by booking id) for the bookings list.
+ */
+async function stayItems(propertyIds, { today, stayFrom, stayTo }) {
   const r = await rules();
   const bookings = await getAll(
     `SELECT b.id, b.smoobu_id, b.property_id, b.guest_name, b.check_in, b.check_out, b.platform, b.status,
             b.total_price, b.commission, b.currency, b.raw_payload->>'price-paid' AS price_paid,
+            b.num_guests, b.children,
             p.name AS property_name,
             p.vat_rate AS property_vat_rate, p.commission_airbnb AS prop_commission_airbnb,
             p.commission_booking AS prop_commission_booking, p.commission_vrbo AS prop_commission_vrbo,
@@ -91,7 +102,7 @@ async function payouts(propertyIds, { today, from, to }) {
        FROM bookings b JOIN properties p ON p.id = b.property_id
       WHERE b.status = 'confirmed' AND ($1::int[] IS NULL OR b.property_id = ANY($1::int[]))
         AND b.check_out >= $2 AND b.check_in <= $3`,
-    [propertyIds, addDays(from, -60), addDays(to, 60)]
+    [propertyIds, stayFrom, stayTo]
   );
   const currency = await getDisplayCurrency();
   await bulkConvert(bookings, currency);
@@ -108,6 +119,7 @@ async function payouts(propertyIds, { today, from, to }) {
   const ymd = (t) => new Date(t).toISOString().slice(0, 10);
 
   const out = [];
+  const stays = new Map();
   for (const b of bookings) {
     if (isBlockedPlatform(b.platform)) continue;
     const channel = normalizePlatform(b.platform);
@@ -116,6 +128,10 @@ async function payouts(propertyIds, { today, from, to }) {
       check_in: String(b.check_in).slice(0, 10), check_out: String(b.check_out).slice(0, 10), booking_id: b.id,
     };
     const gross = b.converted_total_price || 0;
+    stays.set(b.id, {
+      ...base, smoobu_id: Number(b.smoobu_id), guest_name: b.guest_name || '', total: round(gross),
+      guests: (Number(b.num_guests) || 0) + (Number(b.children) || 0) || null,
+    });
     if (channel !== 'Direct') {
       const rule = r[channel] || r.Airbnb;
       const date = payoutDate(b, rule);
@@ -138,7 +154,63 @@ async function payouts(propertyIds, { today, from, to }) {
     if (l.balance_paid_at) out.push({ ...base, kind: 'balance', date: ymd(l.balance_paid_at), amount: balance, status: 'received' });
     else out.push({ ...base, kind: 'balance', date: l.balance_due, amount: balance, status: l.balance_due < today ? 'overdue' : 'expected' });
   }
-  return { currency, items: out.filter((p) => p.status === 'overdue' || (p.date >= from && p.date <= to)).sort((a, b) => a.date.localeCompare(b.date)) };
+  return { currency, items: out, stays };
+}
+
+const VIEWS = ['upcoming', 'past', 'due'];
+
+/**
+ * The bookings list: each stay with what it is worth, what has come in
+ * and what is still to come.
+ *
+ * `upcoming` is every stay not yet over, soonest first; `past` the last
+ * six months, latest first; `due` any stay with money still to come,
+ * overdue first. For a channel booking "paid" means the channel's payout
+ * has arrived, by its payout rule; for a direct one, the guest has paid.
+ */
+async function bookingsList(propertyIds, { today, view = 'upcoming' }) {
+  if (!VIEWS.includes(view)) throw Object.assign(new Error(`view is one of ${VIEWS.join(', ')}`), { status: 400 });
+  const window = {
+    upcoming: [today, addDays(today, 400)],
+    past: [addDays(today, -183), addDays(today, -1)],
+    due: [addDays(today, -400), addDays(today, 400)],
+  }[view];
+  const { currency, items, stays } = await stayItems(propertyIds, { today, stayFrom: window[0], stayTo: window[1] });
+
+  const byStay = new Map();
+  for (const it of items) {
+    if (!byStay.has(it.booking_id)) byStay.set(it.booking_id, []);
+    byStay.get(it.booking_id).push(it);
+  }
+
+  const rows = [];
+  for (const [id, stay] of stays) {
+    const its = (byStay.get(id) || []).sort((a, b) => a.date.localeCompare(b.date));
+    const sum = (xs) => round(xs.reduce((t, x) => t + x.amount, 0));
+    const paid = sum(its.filter((x) => x.status === 'received'));
+    const owed = its.filter((x) => x.status !== 'received');
+    const due = sum(owed);
+    const overdue = owed.some((x) => x.status === 'overdue');
+    const next = owed[0] ? { date: owed[0].date, amount: owed[0].amount, kind: owed[0].kind, status: owed[0].status } : null;
+    const nights = Math.round((Date.parse(stay.check_out) - Date.parse(stay.check_in)) / 86400000);
+    const row = {
+      booking_id: id, smoobu_id: stay.smoobu_id, property_id: stay.property_id, property: stay.property,
+      guest: stay.guest_name, channel: stay.channel, check_in: stay.check_in, check_out: stay.check_out,
+      nights, guests: stay.guests, total: stay.total, net: round(paid + due), paid, due, next,
+      state: overdue ? 'overdue' : due === 0 ? 'paid' : paid > 0 ? 'part' : 'due',
+    };
+    const keep = view === 'upcoming' ? row.check_out >= today
+      : view === 'past' ? row.check_out < today
+        : due > 0;
+    if (keep) rows.push(row);
+  }
+
+  if (view === 'upcoming') rows.sort((a, b) => a.check_in.localeCompare(b.check_in));
+  else if (view === 'past') rows.sort((a, b) => b.check_out.localeCompare(a.check_out));
+  else rows.sort((a, b) => (b.state === 'overdue') - (a.state === 'overdue') || a.next.date.localeCompare(b.next.date));
+
+  const add = (k) => round(rows.reduce((t, r) => t + r[k], 0));
+  return { currency, today, view, totals: { count: rows.length, total: add('total'), net: add('net'), paid: add('paid'), due: add('due') }, bookings: rows };
 }
 
 /**
@@ -173,4 +245,4 @@ async function overview(propertyIds, today = new Date().toISOString().slice(0, 1
   };
 }
 
-module.exports = { overview, payouts, payoutDate, rules, saveRules, DEFAULT_RULES, CHANNELS };
+module.exports = { overview, payouts, bookingsList, payoutDate, rules, saveRules, DEFAULT_RULES, CHANNELS };

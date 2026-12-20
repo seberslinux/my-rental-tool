@@ -14,14 +14,27 @@ const send = (res, err) => {
   res.status(err.status || 500).json({ error: err.status && err.status < 500 ? err.message : 'Something went wrong' });
 };
 
+/** The properties asked for, within those the caller may see; null is all. */
+function propertyIds(req) {
+  let ids = req.accessiblePropertyIds;
+  if (req.query.property_id && req.query.property_id !== 'all') {
+    const asked = String(req.query.property_id).split(',').map(Number).filter(Number.isInteger);
+    ids = ids === null ? asked : asked.filter((id) => ids.map(Number).includes(id));
+  }
+  return ids === null ? null : ids.map(Number);
+}
+
 router.get('/', async (req, res) => {
   try {
-    let ids = req.accessiblePropertyIds;
-    if (req.query.property_id && req.query.property_id !== 'all') {
-      const asked = String(req.query.property_id).split(',').map(Number).filter(Number.isInteger);
-      ids = ids === null ? asked : asked.filter((id) => ids.map(Number).includes(id));
-    }
-    res.json(await money.overview(ids === null ? null : ids.map(Number)));
+    res.json(await money.overview(propertyIds(req)));
+  } catch (err) { send(res, err); }
+});
+
+/** The bookings list, each stay with paid and due: ?view=upcoming|past|due. */
+router.get('/bookings', async (req, res) => {
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    res.json(await money.bookingsList(propertyIds(req), { today, view: String(req.query.view || 'upcoming') }));
   } catch (err) { send(res, err); }
 });
 
