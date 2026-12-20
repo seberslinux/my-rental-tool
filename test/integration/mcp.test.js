@@ -77,7 +77,7 @@ test('Claude signs in with an app account and uses the tools as that person', as
   assert.equal(init.body.result.serverInfo.name, 'my-rental-tool');
 
   const names = (await rpc(tokens.access_token, 'tools/list')).body.result.tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ['compare_prices', 'competitor_sales', 'create_payment_link', 'get_performance', 'get_rates', 'list_bookings', 'list_conversations', 'list_payment_links', 'list_properties', 'quote_stay', 'read_conversation', 'reply_to_guest', 'set_rates']);
+  assert.deepEqual(names, ['add_supplies', 'apply_pricing_rules', 'channel_health', 'compare_prices', 'competitor_sales', 'create_payment_link', 'get_auto_pricing', 'get_inventory', 'get_performance', 'get_pricing_rules', 'get_rates', 'get_today', 'list_bookings', 'list_conversations', 'list_maintenance', 'list_payment_links', 'list_properties', 'list_supplies', 'log_maintenance', 'mark_supply_purchased', 'preview_pricing_rules', 'quote_stay', 'read_conversation', 'reply_to_guest', 'run_auto_pricing', 'save_pricing_rules', 'set_auto_pricing', 'set_rates', 'update_maintenance']);
 
   const listed = await callTool(tokens.access_token, "list_properties"); assert.equal(listed.error, null); const props = listed.data;
   assert.deepEqual(props.map((x) => x.name), ['The loft']);
