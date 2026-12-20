@@ -38,7 +38,11 @@ The infrastructure every integration test uses.
   env vars (`SESSION_SECRET`, Google OAuth stubs) are set here too, so
   running tests never leaks production secrets into fixtures.
 - `getApp()` — builds the app once via `buildApp()`, runs migrations, and
-  caches for the rest of the run.
+  caches for the rest of the run. It comes back already listening on
+  `127.0.0.1`: handed a bare Express app, supertest listens on every
+  interface but calls `127.0.0.1`, and on macOS a program that already holds
+  that port on `127.0.0.1` (the Claude desktop app, for one) gets the request
+  instead of the app under test.
 - `getAgent()` — returns a supertest agent that shares a cookie jar (needed
   for the login → authenticated-request flow).
 - `resetDb()` — discovers all tables in the `public` schema at call time
@@ -46,6 +50,13 @@ The infrastructure every integration test uses.
   isolation.
 - `closePool()` — closes the DB pool at the end of a suite so Node exits
   cleanly.
+- One test process at a time owns the database. `getApp()` and `resetDb()`
+  first take a Postgres advisory lock on it and `closePool()` lets it go, so
+  a second run on the same database (another worktree or terminal) waits for
+  the current file to finish rather than truncating its rows mid-test. To
+  run side by side without waiting, give each run its own database:
+  `TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5433/rental_test_<name>`
+  (create it first with `createdb`).
 
 ### `test/helpers/seed.js`
 
