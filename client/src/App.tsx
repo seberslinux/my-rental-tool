@@ -22,6 +22,7 @@ import { TodoPage } from './components/TodoPage';
 import { RatesPage } from './components/RatesPage';
 import { DirectBookingPage } from './components/DirectBookingPage';
 import { MoneyPage } from './components/MoneyPage';
+import { BookingsPage } from './components/BookingsPage';
 import { MessagesPage } from './components/MessagesPage';
 
 /**
@@ -424,6 +425,8 @@ export function App() {
         return 'Direct bookings';
       case 'money':
         return 'Money';
+      case 'bookings':
+        return 'Bookings';
       case 'messages':
         return 'Messages';
       case 'more':
@@ -687,6 +690,14 @@ export function App() {
         {activeTab === 'todo' && <TodoPage propertyId={globalPropertyFilter} />}
         {activeTab === 'rates' && <RatesPage initialPropertyId={ratesProperty} />}
         {activeTab === 'money' && <MoneyPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
+        {activeTab === 'bookings' &&
+        <BookingsPage
+          propertyId={globalPropertyFilter}
+          onOpenBooking={(smoobuId) => {
+            const hit = bookings.find((b) => b.smoobuId === smoobuId);
+            if (hit) setSelectedBooking(hit);
+          }} />
+        }
         {activeTab === 'direct' && <DirectBookingPage initialPropertyId={globalPropertyFilter || undefined} isAdmin={userRole === 'admin'} />}
         {activeTab === 'peers' && <PeersPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
         {activeTab === 'messages' &&
@@ -749,7 +760,7 @@ export function App() {
       {/* Home opens bookings too — a property row and a "coming up" row
           are both about a stay. The sheet was drawn on the calendar only,
           so tapping one on Home did nothing visible at all. */}
-      {(activeTab === 'calendar' || activeTab === 'home') &&
+      {(activeTab === 'calendar' || activeTab === 'home' || activeTab === 'bookings') &&
       <BookingDetailSheet
         booking={selectedBooking}
         onClose={() => setSelectedBooking(null)}
