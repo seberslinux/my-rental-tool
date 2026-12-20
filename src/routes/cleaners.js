@@ -50,17 +50,77 @@ function denyPaymentsIfScoped(req, res) {
   return true;
 }
 
+/**
+ * Which cleaners a property manager may see and manage.
+ *
+ * A cleaner has no property of their own. They are linked to the
+ * properties they work at, and that link is the only thing tying them to
+ * an owner. So a scoped account manages the cleaners linked to at least
+ * one of its properties, and sees only its own properties on them.
+ *
+ * Before this, the profile routes were not scoped at all: a manager of
+ * one flat could list every cleaner with every owner's property names,
+ * edit their rates and PIN, change their days, invite them, or delete
+ * them, whoever they worked for.
+ *
+ * A cleaner shared with another owner stays editable by both, because
+ * both rely on the same person's days. Deleting them is refused (see
+ * DELETE /:id).
+ *
+ * A cleaner linked to no property belongs to no owner yet, so every
+ * manager can see them. That is how a manager finds the cleaner they have
+ * just added without ticking a property, and links them up afterwards.
+ */
+function isScoped(req) {
+  return req.accessiblePropertyIds !== null;
+}
+
+function managesAnyOf(req, propertyIds) {
+  return propertyIds.length === 0 || propertyIds.some((id) => isPropertyInScope(req, id));
+}
+
+async function linkedPropertyIds(cleanerId) {
+  const rows = await getAll(
+    'SELECT property_id FROM cleaner_properties WHERE cleaner_id = $1',
+    [cleanerId]
+  );
+  return rows.map((r) => r.property_id);
+}
+
+/**
+ * The cleaner in req.params.id, if the caller may manage them.
+ *
+ * Otherwise it answers 404 and returns null. A cleaner outside the
+ * caller's properties is not in their list, so to them it does not
+ * exist; a 403 would only confirm that the id belongs to somebody.
+ */
+async function cleanerInScope(req, res, columns = 'id, name') {
+  const cleaner = await getOne(`SELECT ${columns} FROM cleaners WHERE id = $1`, [req.params.id]);
+  if (cleaner && (!isScoped(req) || managesAnyOf(req, await linkedPropertyIds(cleaner.id)))) {
+    return cleaner;
+  }
+  res.status(404).json({ error: 'Cleaner not found' });
+  return null;
+}
+
 // Get all cleaners with their assigned properties
 router.get('/', async (req, res) => {
-  const cleaners = await getAll('SELECT * FROM cleaners ORDER BY name ASC');
+  const all = await getAll('SELECT * FROM cleaners ORDER BY name ASC');
+  const cleaners = [];
 
-  for (const cleaner of cleaners) {
-    cleaner.properties = await getAll(
+  for (const cleaner of all) {
+    const properties = await getAll(
       `SELECT p.* FROM properties p
        JOIN cleaner_properties cp ON p.id = cp.property_id
        WHERE cp.cleaner_id = $1`,
       [cleaner.id]
     );
+    if (isScoped(req) && !managesAnyOf(req, properties.map((p) => p.id))) continue;
+    // Somebody else's property names stay theirs.
+    cleaner.properties = isScoped(req) ?
+      properties.filter((p) => isPropertyInScope(req, p.id)) :
+      properties;
+    cleaners.push(cleaner);
 
     cleaner.availability = await getAll(
       'SELECT * FROM cleaner_availability WHERE cleaner_id = $1 ORDER BY day_of_week ASC',
@@ -743,8 +803,8 @@ router.post('/jobs/assign', async (req, res) => {
  * replacement is sent.
  */
 router.post('/:id/invite', requireRole('admin', 'property_manager'), async (req, res) => {
-  const full = await getOne('SELECT id, name, phone FROM cleaners WHERE id = $1', [req.params.id]);
-  if (!full) return res.status(404).json({ error: 'Cleaner not found' });
+  const full = await cleanerInScope(req, res, 'id, name, phone');
+  if (!full) return;
   const cleaner = full;
 
   const token = crypto.randomBytes(32).toString('base64url');
@@ -783,6 +843,8 @@ router.post('/:id/invite', requireRole('admin', 'property_manager'), async (req,
 
 // Update a cleaner
 router.put('/:id', async (req, res) => {
+  if (!(await cleanerInScope(req, res))) return;
+
   if (req.body.phone && !/^\+\d{10,15}$/.test(req.body.phone)) {
     return res.status(400).json({ error: 'Phone must be in E.164 format (e.g. +27821234567)' });
   }
@@ -833,8 +895,28 @@ router.put('/:id', async (req, res) => {
  * left, would be worse than a dangling name.
  */
 router.delete('/:id', async (req, res) => {
-  const cleaner = await getOne('SELECT name FROM cleaners WHERE id = $1', [req.params.id]);
-  if (!cleaner) return res.status(404).json({ error: 'Cleaner not found' });
+  const cleaner = await cleanerInScope(req, res);
+  if (!cleaner) return;
+
+  // A cleaner who also works for another owner is not one manager's to
+  // remove: it would clear that owner's upcoming cleans and unlink the
+  // person from their properties. Jobs count as well as links, because a
+  // cleaner can still be down for a clean somewhere they were since
+  // unlinked from, and deleting them blanks the name on that owner's
+  // finished cleans too.
+  if (isScoped(req)) {
+    const reach = await getAll(
+      `SELECT property_id FROM cleaner_properties WHERE cleaner_id = $1
+       UNION
+       SELECT property_id FROM cleaning_jobs WHERE cleaner_id = $1`,
+      [cleaner.id]
+    );
+    if (reach.some((r) => !isPropertyInScope(req, r.property_id))) {
+      return res.status(403).json({
+        error: 'This cleaner also works at a property you do not manage, so only an admin can delete them',
+      });
+    }
+  }
 
   const today = new Date().toISOString().slice(0, 10);
   const orphaned = await getAll(
@@ -962,9 +1044,9 @@ router.put('/:id/availability', async (req, res) => {
   const checked = validateSchedule(req.body && req.body.schedule);
   if (checked.error) return res.status(400).json({ error: checked.error });
 
-  const cleanerId = req.params.id;
-  const cleaner = await getOne('SELECT id, name FROM cleaners WHERE id = $1', [cleanerId]);
-  if (!cleaner) return res.status(404).json({ error: 'Cleaner not found' });
+  const cleaner = await cleanerInScope(req, res);
+  if (!cleaner) return;
+  const cleanerId = cleaner.id;
 
   const before = await getAll(
     'SELECT day_of_week, start_time, end_time FROM cleaner_availability WHERE cleaner_id = $1 ORDER BY day_of_week',
@@ -1050,8 +1132,8 @@ router.post('/:id/overrides', async (req, res) => {
     return res.status(400).json({ error: 'That day has already passed' });
   }
 
-  const cleaner = await getOne('SELECT id, name FROM cleaners WHERE id = $1', [req.params.id]);
-  if (!cleaner) return res.status(404).json({ error: 'Cleaner not found' });
+  const cleaner = await cleanerInScope(req, res);
+  if (!cleaner) return;
 
   const before = cleanerDayStatus(await loadAvailability([cleaner.id]), cleaner.id, date).available;
 
@@ -1080,7 +1162,7 @@ router.post('/:id/overrides', async (req, res) => {
 
   await announceDayChange({ cleaner, date, before, after: !!available, clashes });
 
-  res.json({ date, available: !!available, jobs: clashes });
+  res.json({ date, available: !!available, jobs: visibleJobs(req, clashes) });
 });
 
 /**
@@ -1097,8 +1179,8 @@ router.delete('/:id/overrides', async (req, res) => {
     return res.status(400).json({ error: 'date must be YYYY-MM-DD' });
   }
 
-  const cleaner = await getOne('SELECT id, name FROM cleaners WHERE id = $1', [req.params.id]);
-  if (!cleaner) return res.status(404).json({ error: 'Cleaner not found' });
+  const cleaner = await cleanerInScope(req, res);
+  if (!cleaner) return;
 
   const before = cleanerDayStatus(await loadAvailability([cleaner.id]), cleaner.id, date).available;
 
@@ -1112,18 +1194,31 @@ router.delete('/:id/overrides', async (req, res) => {
 
   await announceDayChange({ cleaner, date, before, after, clashes });
 
-  res.json({ date, available: after, cleared: true, jobs: clashes });
+  res.json({ date, available: after, cleared: true, jobs: visibleJobs(req, clashes) });
 });
 
 /** What that cleaner is still committed to on that date. */
 async function liveJobsOn(cleanerId, date) {
   return getAll(
-    `SELECT cj.id, cj.start_time, cj.end_time, cj.status, p.name AS property_name
+    `SELECT cj.id, cj.start_time, cj.end_time, cj.status, p.name AS property_name, cj.property_id
        FROM cleaning_jobs cj JOIN properties p ON p.id = cj.property_id
       WHERE cj.cleaner_id = $1 AND cj.cleaning_date = $2 AND ${STILL_ON_SQL.replace('status', 'cj.status')}
       ORDER BY cj.start_time`,
     [cleanerId, date]
   );
+}
+
+/**
+ * The clashes the manager is shown: only those at their own properties.
+ *
+ * The cleaner is still told about all of them. A clean for another owner
+ * is that owner's to sort out, and naming it would hand this manager the
+ * other owner's property.
+ */
+function visibleJobs(req, jobs) {
+  return jobs
+    .filter((j) => isPropertyInScope(req, j.property_id))
+    .map(({ property_id, ...job }) => job);
 }
 
 /**
@@ -1156,6 +1251,7 @@ async function announceDayChange({ cleaner, date, before, after, clashes }) {
 
 // Delete a date override
 router.delete('/:id/overrides/:overrideId', async (req, res) => {
+  if (!(await cleanerInScope(req, res))) return;
   await run('DELETE FROM cleaner_availability_overrides WHERE id = $1 AND cleaner_id = $2', [
     req.params.overrideId,
     req.params.id
