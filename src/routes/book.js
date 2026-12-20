@@ -20,6 +20,25 @@ function websiteOrigins() {
   } catch { return []; }
 }
 
+/**
+ * The check-in and check-out the website's bar asked for, or null.
+ *
+ * Both must be real ISO dates (YYYY-MM-DD), the check-out after the
+ * check-in, and the check-in not gone by. Anything else is ignored: the
+ * page then opens with nothing chosen, as it does without the parameters.
+ */
+function presetDates(query) {
+  const day = (v) => {
+    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+    const t = Date.parse(`${v}T00:00:00Z`);
+    return Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== v ? null : v;
+  };
+  const checkIn = day(query.check_in), checkOut = day(query.check_out);
+  if (!checkIn || !checkOut || checkOut <= checkIn) return null;
+  if (checkIn < new Date().toISOString().slice(0, 10)) return null;
+  return { in: checkIn, out: checkOut };
+}
+
 // Making a booking starts a checkout; a handful an hour from one address
 // is plenty for a real guest. Off in tests, like the app's other limits.
 function bookRouter({ disableRateLimits = false } = {}) {
@@ -43,6 +62,10 @@ router.get('/:slug', async (req, res) => {
     // The website shows this page in its own booking section (?embed=1).
     // Only the website may frame it; payment leaves the frame for Paystack.
     const embed = req.query.embed === '1';
+    // The website's check-in / check-out bar hands its dates on (?check_in=
+    // &check_out=, ISO). Only a well-formed future range reaches the page;
+    // whether it can actually be booked is for the calendar to decide.
+    const preset = presetDates(req.query);
     res.set('Content-Security-Policy', `frame-ancestors 'self' ${websiteOrigins().join(' ')}`.trim());
     const max = Number(p.max_guests) || 4;
     const terms = p.booking_terms ? `<details class="terms"><summary>Booking terms</summary><div>${esc(p.booking_terms).replace(/\n/g, '<br>')}</div></details>
@@ -96,6 +119,7 @@ router.get('/:slug', async (req, res) => {
   var slug = ${JSON.stringify(p.booking_slug)};
   var hasTerms = ${p.booking_terms ? 'true' : 'false'};
   var embed = ${embed ? 'true' : 'false'} && window.parent !== window;
+  var preset = ${JSON.stringify(preset)};
   // In the website's page: tell it our height, so the frame never scrolls.
   if (embed) {
     var sendHeight = function () { window.parent.postMessage({ type: 'sg-booking-height', height: document.documentElement.scrollHeight }, '*'); };
@@ -172,6 +196,12 @@ router.get('/:slug', async (req, res) => {
   fetch('/book/' + slug + '/availability').then(function (r) { return r.json(); }).then(function (a) {
     (a.open || []).forEach(function (d) { open[d] = true; }); minStay = a.min_stay || {}; first = a.from; last = a.to;
     var start = a.open && a.open[0] ? a.open[0] : a.from;
+    // Dates from the website's bar: chosen as if the guest had clicked them,
+    // when the stay is free and long enough. Otherwise the calendar opens as usual.
+    if (preset && open[preset.in] && freeBetween(preset.in, preset.out) && !(minStay[preset.in] > (Date.parse(preset.out) - Date.parse(preset.in)) / 864e5)) {
+      start = preset.in; inDate = preset.in; outDate = preset.out;
+      $('hint').textContent = nice(inDate) + ' to ' + nice(outDate); price();
+    }
     view = new Date(Date.UTC(+start.slice(0, 4), +start.slice(5, 7) - 1, 1)); draw();
   }).catch(function () { $('hint').textContent = 'Could not load the calendar. Please refresh the page.'; });
 })();
