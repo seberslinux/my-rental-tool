@@ -111,7 +111,7 @@ async function price(p, { checkIn, checkOut, adults = 2, children = 0, code = nu
 const publicPrice = (q) => ({ ...q, code: q.code ? { code: q.code.code, percent: q.code.percent, amount: q.code.amount } : null });
 
 /** The guest's booking: a payment link of their own, handed straight to Paystack. */
-async function reserve(p, { checkIn, checkOut, adults = 2, children = 0, firstName, lastName, email, phone, agreed, plan = 'full', code = null, heardFrom = null }, baseUrl) {
+async function reserve(p, { checkIn, checkOut, adults = 2, children = 0, firstName, lastName, email, phone, agreed, plan = 'full', code = null, heardFrom = null, visitSource = null }, baseUrl) {
   if (p.booking_terms && !agreed) throw fail('Please accept the booking terms');
   const quoted = await price(p, { checkIn, checkOut, adults, children, code });
   if (!quoted.bookable) throw fail(quoted.reason, 409);
@@ -125,6 +125,7 @@ async function reserve(p, { checkIn, checkOut, adults = 2, children = 0, firstNa
     plan: plan === 'deposit' ? 'deposit' : 'full',
     discountCodeId: quoted.code ? quoted.code.id : null, discountCents: quoted.code ? quoted.code.amount * 100 : null,
     heardFrom: HEARD_FROM.includes(heardFrom) ? heardFrom : null,
+    visitSource,
   });
   // Two checkouts with one code at the same moment: the first one made keeps it.
   if (quoted.code) {

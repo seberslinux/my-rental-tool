@@ -56,7 +56,7 @@ async function annotate(bookings) {
     'SELECT booking_smoobu_id, phone, lead_source FROM booking_extras WHERE booking_smoobu_id = ANY($1::bigint[])', [ids]
   )).map((e) => [Number(e.booking_smoobu_id), e]));
   const links = new Map((await getAll(
-    `SELECT DISTINCT ON (l.smoobu_reservation_id) l.smoobu_reservation_id, l.phone, l.source, l.heard_from, d.code
+    `SELECT DISTINCT ON (l.smoobu_reservation_id) l.smoobu_reservation_id, l.phone, l.source, l.heard_from, l.visit_source, d.code
        FROM payment_links l LEFT JOIN discount_codes d ON d.id = l.discount_code_id
       WHERE l.smoobu_reservation_id = ANY($1::bigint[])
       ORDER BY l.smoobu_reservation_id, l.created_at DESC`, [ids]
@@ -81,7 +81,9 @@ function autoLeadSource(b, link) {
   if (!link) return 'Direct';
   if (link.source !== 'website') return 'Direct';
   if (link.code) return `Stayed before (code ${link.code})`;
-  return link.heard_from ? `Website · ${link.heard_from}` : 'Website';
+  // What the guest told us first; otherwise where their visit came from.
+  const from = link.heard_from || link.visit_source;
+  return from && from !== 'Direct' ? `Website · ${from}` : 'Website';
 }
 
 /**

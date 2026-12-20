@@ -134,6 +134,7 @@ function buildApp({
   app.use('/api/analytics', require('./routes/analytics'));
   app.use('/api/finances', require('./routes/finances'));
   app.use('/api/money', require('./routes/money'));
+  app.use('/api/website-analytics', require('./routes/website-analytics'));
   app.use('/api/maintenance', require('./routes/maintenance'));
   app.use('/api/users', require('./routes/users'));
   app.use('/api/cleaner-portal', require('./routes/cleaner-portal'));

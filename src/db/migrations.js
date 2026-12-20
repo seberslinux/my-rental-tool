@@ -1271,6 +1271,34 @@ async function runMigrations() {
     )
   `);
 
+  // The website's visitor counter (src/services/site-analytics.js). No
+  // cookies and no IP addresses: a visitor is a hash with a salt that
+  // changes daily and is deleted after two days.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS site_salts (
+      day DATE PRIMARY KEY,
+      salt TEXT NOT NULL
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS site_events (
+      id BIGSERIAL PRIMARY KEY,
+      at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      day DATE NOT NULL,
+      kind TEXT NOT NULL,
+      path TEXT,
+      house TEXT,
+      visitor TEXT NOT NULL,
+      source TEXT,
+      medium TEXT,
+      campaign TEXT,
+      referrer_host TEXT
+    )
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS site_events_day ON site_events (day, kind)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS site_events_visitor ON site_events (visitor, day)`);
+  await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS visit_source TEXT`);
+
   console.log('Database migrations complete.');
 }
 
