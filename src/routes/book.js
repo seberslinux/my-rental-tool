@@ -9,6 +9,7 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const site = require('../services/website-booking');
+const codes = require('../services/discount-codes');
 const { page, esc, baseUrl } = require('./pay');
 const reviews = require('../services/public-reviews');
 
@@ -67,6 +68,9 @@ router.get('/:slug', async (req, res) => {
     // &check_out=, ISO). Only a well-formed future range reaches the page;
     // whether it can actually be booked is for the calendar to decide.
     const preset = presetDates(req.query);
+    // A returning guest's link carries their discount code (?code=). The
+    // page only passes it on; the server decides what it is worth.
+    const code = codes.valid(req.query.code) ? codes.normalise(req.query.code) : null;
     res.set('Content-Security-Policy', `frame-ancestors 'self' ${websiteOrigins().join(' ')}`.trim());
     const max = Number(p.max_guests) || 4;
     const terms = p.booking_terms ? `<details class="terms"><summary>Booking terms</summary><div>${esc(p.booking_terms).replace(/\n/g, '<br>')}</div></details>
@@ -123,6 +127,7 @@ router.get('/:slug', async (req, res) => {
   var hasTerms = ${p.booking_terms ? 'true' : 'false'};
   var embed = ${embed ? 'true' : 'false'} && window.parent !== window;
   var preset = ${JSON.stringify(preset)};
+  var code = ${JSON.stringify(code)};
   // In the website's page: tell it our height, so the frame never scrolls.
   if (embed) {
     var sendHeight = function () { window.parent.postMessage({ type: 'sg-booking-height', height: document.documentElement.scrollHeight }, '*'); };
@@ -181,14 +186,20 @@ router.get('/:slug', async (req, res) => {
     draw();
   }
   function price() {
-    var q = '?check_in=' + inDate + '&check_out=' + outDate + '&adults=' + $('adults').value + '&children=' + $('children').value;
+    var q = '?check_in=' + inDate + '&check_out=' + outDate + '&adults=' + $('adults').value + '&children=' + $('children').value + (code ? '&code=' + encodeURIComponent(code) : '');
     $('price').className = 'price'; $('price').textContent = 'Working out the price…';
     fetch('/book/' + slug + '/price' + q).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
       if (!res.ok) { $('price').innerHTML = '<span class="warn">' + (res.j.error || 'Not available') + '</span>'; $('form').className = 'hide'; return; }
       quote = res.j;
       if (!quote.bookable) { $('price').innerHTML = '<span class="warn">' + quote.reason + '</span>'; $('form').className = 'hide'; return; }
       var d = quote.deposit;
-      $('price').innerHTML = '<div class="row" style="border:0"><span>' + quote.nights + ' night' + (quote.nights === 1 ? '' : 's') + ', cleaning included</span><b>' + rand(quote.total) + '</b></div>' +
+      var stay = quote.nights + ' night' + (quote.nights === 1 ? '' : 's') + ', cleaning included';
+      $('price').innerHTML = (quote.code
+        ? '<div class="row" style="border:0"><span>' + stay + '</span><span>' + rand(quote.before_code) + '</span></div>' +
+          '<div class="row" style="border:0"><span>Returning-guest discount, ' + quote.code.percent + '%</span><span>−' + rand(quote.code.amount) + '</span></div>' +
+          '<div class="row" style="border:0"><span>Total</span><b>' + rand(quote.total) + '</b></div>'
+        : '<div class="row" style="border:0"><span>' + stay + '</span><b>' + rand(quote.total) + '</b></div>') +
+        (quote.code_error ? '<div class="muted small">' + quote.code_error + '</div>' : '') +
         (quote.airbnb_total > quote.total ? '<div class="muted small">' + rand(quote.airbnb_total) + ' for the same stay on Airbnb</div>' : '') +
         (d ? '<div class="plans">' +
           '<label class="plan" data-plan="deposit"><input type="radio" name="plan" value="deposit"><span>Pay ' + rand(d.amount) + ' now<small>and ' + rand(d.balance) + ' by ' + longDay(d.due) + '</small></span></label>' +
@@ -211,7 +222,7 @@ router.get('/:slug', async (req, res) => {
     fetch('/book/' + slug + '/reserve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
       check_in: inDate, check_out: outDate, adults: Number($('adults').value), children: Number($('children').value),
       first_name: $('first').value, last_name: $('last').value, email: $('email').value, phone: $('phone').value, agreed: hasTerms ? $('agreed').checked : true,
-      plan: plan,
+      plan: plan, code: quote && quote.code ? code : null,
     }) }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
       if (res.ok && res.j.checkout_url) { toCheckout(res.j.checkout_url); return; }
       $('error').textContent = res.j.error || 'Could not start the payment.'; $('pay').disabled = false; $('pay').textContent = payText();
@@ -261,8 +272,8 @@ router.get('/:slug/price', async (req, res) => {
   try {
     const p = await site.bySlug(req.params.slug);
     if (!p) return res.status(404).json({ error: 'Not available' });
-    const { check_in, check_out, adults, children } = req.query;
-    res.json(await site.price(p, { checkIn: String(check_in || ''), checkOut: String(check_out || ''), adults: Number(adults || 2), children: Number(children || 0) }));
+    const { check_in, check_out, adults, children, code } = req.query;
+    res.json(site.publicPrice(await site.price(p, { checkIn: String(check_in || ''), checkOut: String(check_out || ''), adults: Number(adults || 2), children: Number(children || 0), code: code ? String(code) : null })));
   } catch (err) { fail(res, err); }
 });
 
@@ -274,7 +285,7 @@ router.post('/:slug/reserve', reserveLimiter, async (req, res) => {
     res.json(await site.reserve(p, {
       checkIn: String(b.check_in || ''), checkOut: String(b.check_out || ''), adults: b.adults, children: b.children,
       firstName: b.first_name, lastName: b.last_name, email: b.email, phone: b.phone, agreed: Boolean(b.agreed),
-      plan: b.plan === 'deposit' ? 'deposit' : 'full',
+      plan: b.plan === 'deposit' ? 'deposit' : 'full', code: b.code ? String(b.code) : null,
     }, baseUrl(req)));
   } catch (err) { fail(res, err); }
 });
