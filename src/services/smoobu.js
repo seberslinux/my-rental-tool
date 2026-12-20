@@ -291,6 +291,55 @@ async function sendMessageToGuest(reservationId, { subject = '', messageBody }, 
   return res.data;
 }
 
+/**
+ * Custom placeholders: values Smoobu's message templates can insert.
+ *
+ * Smoobu's API has no way to read or change the templates or the
+ * automation that sends them. These are the part of an automated message
+ * that can be changed from here. `type` 1 ties one to a booking, 2 to an
+ * apartment (`foreignId` is that booking's or apartment's id); with no
+ * type it is account-wide. `defaultValue` is used when no translation
+ * matches the guest's language.
+ */
+async function getCustomPlaceholders(apiKey) {
+  const res = await getClient(apiKey).get('/custom-placeholders');
+  return (res.data && res.data.customPlaceholders) || [];
+}
+
+async function getCustomPlaceholder(id, apiKey) {
+  const res = await getClient(apiKey).get(`/custom-placeholders/${id}`);
+  return res.data;
+}
+
+async function createCustomPlaceholder({ key, defaultValue, type = null, foreignId = null }, apiKey) {
+  const body = { key, defaultValue };
+  if (type != null) { body.type = type; body.foreignId = foreignId; }
+  const res = await getClient(apiKey).post('/custom-placeholders', body);
+  return res.data;
+}
+
+/** Smoobu's update takes the whole placeholder, key included. */
+async function updateCustomPlaceholder(id, { key, defaultValue, type = null, foreignId = null }, apiKey) {
+  const body = { key, defaultValue };
+  if (type != null) { body.type = type; body.foreignId = foreignId; }
+  const res = await getClient(apiKey).post(`/custom-placeholders/${id}`, body);
+  return res.data;
+}
+
+async function getPlaceholderTranslations(id, apiKey) {
+  const res = await getClient(apiKey).get(`/custom-placeholders/${id}/translations`);
+  return (res.data && res.data.translations) || [];
+}
+
+/** A translation for one language: updated when `translationId` is given, else created. */
+async function setPlaceholderTranslation(id, translationId, { locale, value }, apiKey) {
+  const path = translationId ?
+    `/custom-placeholders/${id}/translations/${translationId}` :
+    `/custom-placeholders/${id}/translations`;
+  const res = await getClient(apiKey).post(path, { locale, value });
+  return res.data;
+}
+
 // Send a message to a guest via Smoobu
 async function sendGuestMessage(reservationId, subject, messageBody, apiKey) {
   const client = getClient(apiKey);
@@ -318,4 +367,10 @@ module.exports = {
   getThreads,
   getMessages,
   sendMessageToGuest,
+  getCustomPlaceholders,
+  getCustomPlaceholder,
+  createCustomPlaceholder,
+  updateCustomPlaceholder,
+  getPlaceholderTranslations,
+  setPlaceholderTranslation,
 };

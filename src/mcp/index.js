@@ -34,7 +34,7 @@ function mcpRoutes(app, { disableRateLimits = false } = {}) {
   router.post('/mcp', bearer, async (req, res) => {
     const server = new McpServer({ name: 'my-rental-tool', version: '1.0.0' }, {
       instructions: 'Short-term rentals in Scarborough, Cape Town, managed through Smoobu. Money is in rand (R). '
-        + 'Net revenue = gross − commission − bank charges − VAT on those. Ask before changing rates or pricing settings, running or applying pricing, creating payment links or sending a guest a message.',
+        + 'Net revenue = gross − commission − bank charges − VAT on those. Ask before changing rates or pricing settings, running or applying pricing, creating payment links, sending a guest a message or changing the texts of automated messages.',
     });
     register(server, { app, userOf: (extra) => extra.authInfo.extra.user });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
