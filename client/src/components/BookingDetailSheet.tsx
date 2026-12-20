@@ -4,6 +4,117 @@ import { Booking, properties, formatTotal, stayStatus, holidaysDuring , cleanFor
 import { fmtParty } from '../data/format';
 import { ChecklistEditor } from './ChecklistEditor';
 
+/** What the host can choose as where a guest came from; matches the server's list. */
+const LEAD_SOURCES = ['Airbnb', 'Booking.com', 'VRBO', 'Website', 'Direct', 'Stayed before', 'Google', 'Instagram', 'Facebook', 'A friend', 'Airbnb or Booking.com', 'Other'];
+
+/**
+ * The guest's phone, a WhatsApp button, and where they came from.
+ *
+ * WhatsApp opens with the guest's number and a greeting typed in; the
+ * host sends it there, from their own WhatsApp. Smoobu has a number for
+ * only some stays, so one can be added here, and the lead source can be
+ * set when the automatic one ("Airbnb", "Website") is not the real story.
+ */
+function GuestContact({ booking }: {booking: Booking;}) {
+  const [phone, setPhone] = useState(booking.phone || '');
+  const [whatsapp, setWhatsapp] = useState(booking.whatsapp || null);
+  const [lead, setLead] = useState(booking.leadSource || '');
+  const [leadSet, setLeadSet] = useState(Boolean(booking.leadSourceSet));
+  const [editing, setEditing] = useState<'phone' | 'lead' | null>(null);
+  const [typed, setTyped] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setPhone(booking.phone || '');
+    setWhatsapp(booking.whatsapp || null);
+    setLead(booking.leadSource || '');
+    setLeadSet(Boolean(booking.leadSourceSet));
+    setEditing(null);
+    setError('');
+  }, [booking]);
+
+  const save = async (body: {phone?: string;lead_source?: string;}) => {
+    setSaving(true);
+    setError('');
+    const res = await fetch(`/api/bookings/${booking.smoobuId}/extras`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const j = await res.json().catch(() => ({}));
+    setSaving(false);
+    if (!res.ok) { setError(j.error || 'Could not save that.'); return; }
+    // Kept on the booking too, so the sheet shows it when opened again.
+    Object.assign(booking, { phone: j.guest_phone, whatsapp: j.whatsapp, leadSource: j.lead_source, leadSourceSet: j.lead_source_set });
+    setPhone(j.guest_phone || '');
+    setWhatsapp(j.whatsapp || null);
+    setLead(j.lead_source || '');
+    setLeadSet(Boolean(j.lead_source_set));
+    setEditing(null);
+  };
+
+  const first = booking.name.split(' ')[0];
+  const link = whatsapp ? `https://wa.me/${whatsapp}?text=${encodeURIComponent(`Hi ${first}, `)}` : null;
+  const ROW = 'flex justify-between items-center gap-3 py-3 border-b border-[#EBEBEB]';
+  const INPUT = 'h-[36px] px-2.5 rounded-[8px] border border-[#DDDDDD] text-[14px] bg-white';
+  const LINK = 'text-[13px] font-semibold text-[#FF385C] disabled:opacity-50';
+
+  return (
+    <div>
+      {link &&
+      <a href={link} target="_blank" rel="noopener noreferrer"
+      className="mt-5 w-full h-[44px] rounded-[10px] bg-[#25D366] text-white text-[14px] font-semibold flex items-center justify-center gap-2">
+          WhatsApp {first}
+        </a>
+      }
+
+      <div className={ROW}>
+        <span className="text-[14px] text-[#222222]">Phone</span>
+        {editing === 'phone' ?
+        <span className="flex items-center gap-2">
+            <input autoFocus type="tel" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="+27 82 123 4567"
+          aria-label="Guest phone number" className={`${INPUT} w-[160px]`} />
+            <button disabled={saving} onClick={() => save({ phone: typed })} className={LINK}>Save</button>
+            <button onClick={() => { setEditing(null); setError(''); }} className="text-[13px] text-[#717171]">Cancel</button>
+          </span> :
+        <span className="flex items-center gap-3">
+            {phone ?
+          <a href={`tel:${phone.replace(/\s/g, '')}`} className="text-[14px] font-medium text-[#222222] tabular-nums">{phone}</a> :
+          <span className="text-[14px] text-[#717171]">None given</span>}
+            <button onClick={() => { setTyped(phone); setEditing('phone'); setError(''); }} className={LINK}>
+              {phone ? 'Change' : 'Add'}
+            </button>
+          </span>
+        }
+      </div>
+      {phone && !whatsapp && editing !== 'phone' &&
+      <p className="text-[12px] text-[#717171] pt-1">Add the country code to this number to message on WhatsApp.</p>
+      }
+
+      <div className={ROW}>
+        <span className="text-[14px] text-[#222222]">Came from</span>
+        {editing === 'lead' ?
+        <span className="flex items-center gap-2">
+            <select autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Where the guest came from" className={INPUT}>
+              <option value="">Automatic</option>
+              {LEAD_SOURCES.map((l) => <option key={l} value={l}>{l}</option>)}
+            </select>
+            <button disabled={saving} onClick={() => save({ lead_source: typed })} className={LINK}>Save</button>
+            <button onClick={() => { setEditing(null); setError(''); }} className="text-[13px] text-[#717171]">Cancel</button>
+          </span> :
+        <span className="flex items-center gap-3">
+            <span className="text-[14px] font-medium text-[#222222]">{lead || '—'}</span>
+            <button onClick={() => { setTyped(leadSet ? lead : ''); setEditing('lead'); setError(''); }} className={LINK}>Change</button>
+          </span>
+        }
+      </div>
+      {error && <p className="text-[12px] text-[#991B1B] pt-1">{error}</p>}
+    </div>);
+
+}
+
 interface BookingDetailSheetProps {
   booking: Booking | null;
   onClose: () => void;
@@ -216,6 +327,8 @@ export function BookingDetailSheet({ booking, onClose, onRequestCleaner, onMessa
               and the analytics page. Nothing is recomputed in the client. */}
           {/* Straight to the conversation with this guest. A block has
               nobody to write to. */}
+          {!isBlocked && <GuestContact booking={booking} />}
+
           {!isBlocked && onMessageGuest &&
           <button
             onClick={() => onMessageGuest(booking.smoobuId)}

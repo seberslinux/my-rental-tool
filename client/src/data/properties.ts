@@ -32,6 +32,13 @@ export interface Booking {
   /** Adults, as Smoobu counts them — children are the separate field below. */
   numGuests: number | null;
   children: number;
+  /** The guest's phone: the host's entry, the website form's, or Smoobu's. */
+  phone?: string | null;
+  /** The phone as wa.me wants it (country code, digits only), or null. */
+  whatsapp?: string | null;
+  /** Where the guest came from; leadSourceSet when the host chose it. */
+  leadSource?: string | null;
+  leadSourceSet?: boolean;
 }
 
 /**
@@ -177,6 +184,10 @@ export async function loadCalendarData(): Promise<void> {
       netPayout: b.net_payout ?? b.converted_total_price ?? b.total_price ?? 0,
       numGuests: b.num_guests ?? null,
       children: b.children || 0,
+      phone: b.guest_phone ?? null,
+      whatsapp: b.whatsapp ?? null,
+      leadSource: b.lead_source ?? null,
+      leadSourceSet: Boolean(b.lead_source_set),
       };
     });
   }

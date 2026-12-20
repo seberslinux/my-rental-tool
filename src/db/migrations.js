@@ -1256,6 +1256,21 @@ async function runMigrations() {
     )
   `);
 
+  // How a website guest heard of the house, if they said; and what the
+  // host adds to a stay that Smoobu does not carry: a phone number for
+  // WhatsApp, and where the guest came from. Keyed by Smoobu's id, since
+  // the sync deletes and re-inserts booking rows.
+  await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS heard_from TEXT`);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS booking_extras (
+      booking_smoobu_id BIGINT PRIMARY KEY,
+      phone TEXT,
+      lead_source TEXT,
+      updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
   console.log('Database migrations complete.');
 }
 

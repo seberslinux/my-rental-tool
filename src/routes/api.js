@@ -9,6 +9,7 @@ const { loadAvailability, cleanerDayStatus } = require('../services/availability
 // "off" and "broken" must not look the same.
 const whatsapp = require('../services/whatsapp');
 const { requireRole, scopeProperties, enforcePropertyScope, denyIfOutOfScope } = require('../middleware/auth');
+const extras = require('../services/booking-extras');
 // Three things typed into one box are three things to tick off.
 const { splitItems } = require('../services/list-text');
 
@@ -669,8 +670,29 @@ router.get('/bookings', scopeProperties, async (req, res) => {
     b.deductions = Math.round(deductions * 100) / 100;
     b.net_payout = Math.round((gross - deductions) * 100) / 100;
   }
+  await extras.annotate(bookings);
 
   res.json({ bookings, display_currency: displayCurrency });
+});
+
+/**
+ * The host's phone number and lead source for a stay: what the booking
+ * sheet saves when Smoobu has no number, or the guest's source is known.
+ */
+router.put('/bookings/:smoobuId/extras', scopeProperties, async (req, res) => {
+  const id = Number(req.params.smoobuId);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'That is not a booking' });
+  const b = await getOne('SELECT smoobu_id, property_id, platform, raw_payload FROM bookings WHERE smoobu_id = $1', [id]);
+  if (!b) return res.status(404).json({ error: 'No booking like that here' });
+  if (denyIfOutOfScope(req, res, b.property_id)) return;
+  try {
+    await extras.save(id, req.body || {}, req.user && req.user.id);
+    const [row] = await extras.annotate([b]);
+    res.json({ guest_phone: row.guest_phone, whatsapp: row.whatsapp, lead_source: row.lead_source, lead_source_set: row.lead_source_set });
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    throw err;
+  }
 });
 
 /**
