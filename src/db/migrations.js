@@ -1188,6 +1188,20 @@ async function runMigrations() {
   await pool.query(`ALTER TABLE properties ADD COLUMN IF NOT EXISTS booking_terms TEXT`);
   await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'owner'`);
 
+  // A deposit now, the balance later (see services/payment-links). `plan`
+  // is 'full' or 'deposit'; amount_cents stays the whole stay. The balance
+  // is its own Paystack payment, with its own reference; balance_reminded
+  // is how far the reminders have got (1 a week before, 2 three days
+  // before, 3 on the day, 4 the owner told it is overdue).
+  await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'full'`);
+  await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS deposit_cents INTEGER`);
+  await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS balance_due DATE`);
+  await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS balance_reference TEXT`);
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS payment_links_balance_reference ON payment_links (balance_reference) WHERE balance_reference IS NOT NULL`);
+  await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS balance_authorization_url TEXT`);
+  await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS balance_paid_at TIMESTAMPTZ`);
+  await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS balance_reminded INTEGER NOT NULL DEFAULT 0`);
+
   // Claude (MCP): the apps that registered to sign in, and the tokens
   // they hold for a person — kept as hashes, never the tokens themselves.
   await pool.query(`

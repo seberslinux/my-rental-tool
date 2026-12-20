@@ -87,6 +87,8 @@ router.get('/:slug', async (req, res) => {
   .price { margin-top:16px; padding:12px; background:var(--bg); border-radius:10px } .hide { display:none }
   .terms { margin-top:12px; font-size:14px } .terms div { padding:8px 0; color:var(--muted) } .check { display:flex; gap:8px; align-items:center; margin-top:8px; font-size:14px }
   button[disabled] { opacity:.4 }
+  .plans { margin-top:12px; display:grid; gap:8px } .plan { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; background:#fff; border:1px solid #DDD; border-radius:10px; font-size:14px; cursor:pointer }
+  .plan input { margin-top:3px } .plan.on { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink) } .plan small { display:block; color:var(--muted) }
   ${embed ? 'body { background:transparent } main { max-width:520px; padding:4px 4px 12px } .card > h1 { display:none } .cont { display:block; text-align:center; margin-top:12px; font-weight:600; color:var(--ink) }' : ''}
 </style>
 <div class="card">
@@ -112,7 +114,7 @@ router.get('/:slug', async (req, res) => {
     ${terms}
     <button type="submit" id="pay">Pay</button>
     <p class="warn" id="error"></p>
-    <p class="muted small">Card, Apple Pay or bank payment through Paystack. The full amount is paid now and your booking is confirmed straight away.</p>
+    <p class="muted small" id="paynote">Card, Apple Pay or bank payment through Paystack. The full amount is paid now and your booking is confirmed straight away.</p>
   </form>
 </div>
 <script>
@@ -135,12 +137,24 @@ router.get('/:slug', async (req, res) => {
       $('error').innerHTML = '<a class="cont" target="_top" href="' + url.replace(/"/g, '&quot;') + '">Continue to secure payment →</a>';
     }, 1500);
   }
-  var open = {}, minStay = {}, first = null, last = null, view = null, inDate = null, outDate = null, quote = null;
+  var open = {}, minStay = {}, first = null, last = null, view = null, inDate = null, outDate = null, quote = null, plan = 'full';
   var $ = function (id) { return document.getElementById(id); };
   var iso = function (d) { return d.toISOString().slice(0, 10); };
   var add = function (s, n) { return iso(new Date(Date.parse(s + 'T00:00:00Z') + n * 864e5)); };
   var rand = function (n) { return 'R' + Math.round(n).toLocaleString('en-ZA'); };
   var nice = function (s) { return new Date(s + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }); };
+  var longDay = function (s) { return new Date(s + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }); };
+  // Half now and the rest later, when the stay is far enough off; else in full.
+  function payText() { return plan === 'deposit' && quote.deposit ? 'Pay ' + rand(quote.deposit.amount) + ' now' : 'Pay ' + rand(quote.total); }
+  function setPlan(p) {
+    plan = quote && quote.deposit ? p : 'full';
+    var boxes = document.querySelectorAll('.plan');
+    for (var i = 0; i < boxes.length; i++) boxes[i].className = 'plan' + (boxes[i].getAttribute('data-plan') === plan ? ' on' : '');
+    $('pay').textContent = payText();
+    $('paynote').textContent = 'Card, Apple Pay or bank payment through Paystack. ' + (plan === 'deposit'
+      ? 'Your booking is confirmed as soon as the deposit is paid. We send you a link for the balance before ' + longDay(quote.deposit.due) + '.'
+      : 'The full amount is paid now and your booking is confirmed straight away.');
+  }
   function freeBetween(a, b) { for (var d = a; d < b; d = add(d, 1)) if (!open[d]) return false; return true; }
   function draw() {
     var y = view.getUTCFullYear(), m = view.getUTCMonth();
@@ -173,9 +187,17 @@ router.get('/:slug', async (req, res) => {
       if (!res.ok) { $('price').innerHTML = '<span class="warn">' + (res.j.error || 'Not available') + '</span>'; $('form').className = 'hide'; return; }
       quote = res.j;
       if (!quote.bookable) { $('price').innerHTML = '<span class="warn">' + quote.reason + '</span>'; $('form').className = 'hide'; return; }
+      var d = quote.deposit;
       $('price').innerHTML = '<div class="row" style="border:0"><span>' + quote.nights + ' night' + (quote.nights === 1 ? '' : 's') + ', cleaning included</span><b>' + rand(quote.total) + '</b></div>' +
-        (quote.airbnb_total > quote.total ? '<div class="muted small">' + rand(quote.airbnb_total) + ' for the same stay on Airbnb</div>' : '');
-      $('form').className = ''; $('pay').textContent = 'Pay ' + rand(quote.total);
+        (quote.airbnb_total > quote.total ? '<div class="muted small">' + rand(quote.airbnb_total) + ' for the same stay on Airbnb</div>' : '') +
+        (d ? '<div class="plans">' +
+          '<label class="plan" data-plan="deposit"><input type="radio" name="plan" value="deposit"><span>Pay ' + rand(d.amount) + ' now<small>and ' + rand(d.balance) + ' by ' + longDay(d.due) + '</small></span></label>' +
+          '<label class="plan" data-plan="full"><input type="radio" name="plan" value="full"><span>Pay ' + rand(quote.total) + ' now<small>the whole stay, nothing more to pay</small></span></label>' +
+          '</div>' : '');
+      $('form').className = '';
+      var radios = document.querySelectorAll('input[name=plan]');
+      for (var i = 0; i < radios.length; i++) { radios[i].checked = radios[i].value === (d ? 'deposit' : 'full'); radios[i].onchange = function () { setPlan(this.value); }; }
+      setPlan(d ? 'deposit' : 'full');
     }).catch(function () { $('price').innerHTML = '<span class="warn">Could not get the price. Please try again.</span>'; });
   }
   $('grid').addEventListener('click', function (e) { var d = e.target.getAttribute && e.target.getAttribute('data-d'); if (d && !e.target.disabled) pick(d); });
@@ -189,9 +211,10 @@ router.get('/:slug', async (req, res) => {
     fetch('/book/' + slug + '/reserve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
       check_in: inDate, check_out: outDate, adults: Number($('adults').value), children: Number($('children').value),
       first_name: $('first').value, last_name: $('last').value, email: $('email').value, phone: $('phone').value, agreed: hasTerms ? $('agreed').checked : true,
+      plan: plan,
     }) }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
       if (res.ok && res.j.checkout_url) { toCheckout(res.j.checkout_url); return; }
-      $('error').textContent = res.j.error || 'Could not start the payment.'; $('pay').disabled = false; $('pay').textContent = 'Pay ' + rand(quote.total);
+      $('error').textContent = res.j.error || 'Could not start the payment.'; $('pay').disabled = false; $('pay').textContent = payText();
     }).catch(function () { $('error').textContent = 'Could not start the payment. Please try again.'; $('pay').disabled = false; });
   };
   fetch('/book/' + slug + '/availability').then(function (r) { return r.json(); }).then(function (a) {
@@ -251,6 +274,7 @@ router.post('/:slug/reserve', reserveLimiter, async (req, res) => {
     res.json(await site.reserve(p, {
       checkIn: String(b.check_in || ''), checkOut: String(b.check_out || ''), adults: b.adults, children: b.children,
       firstName: b.first_name, lastName: b.last_name, email: b.email, phone: b.phone, agreed: Boolean(b.agreed),
+      plan: b.plan === 'deposit' ? 'deposit' : 'full',
     }, baseUrl(req)));
   } catch (err) { fail(res, err); }
 });

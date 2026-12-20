@@ -85,21 +85,26 @@ async function price(p, { checkIn, checkOut, adults = 2, children = 0 }) {
   const q = await links.quote({ propertyId: p.id, checkIn, checkOut });
   const why = !q.available ? 'Those dates are not available'
     : q.below_min_stay ? `The minimum stay from that date is ${q.min_stay} nights` : null;
+  // A deposit, when the stay is far enough off: half now, the rest later.
+  const terms = !why ? links.depositTerms(q.check_in, q.direct_total) : null;
   return {
     bookable: !why, reason: why,
     check_in: q.check_in, check_out: q.check_out, nights: q.nights,
     total: q.direct_total, airbnb_total: q.airbnb_total, discount_percent: q.discount_percent, currency: q.currency,
+    deposit: terms ? { amount: terms.deposit, balance: terms.balance, due: terms.due, percent: terms.percent } : null,
   };
 }
 
 /** The guest's booking: a payment link of their own, handed straight to Paystack. */
-async function reserve(p, { checkIn, checkOut, adults = 2, children = 0, firstName, lastName, email, phone, agreed }, baseUrl) {
+async function reserve(p, { checkIn, checkOut, adults = 2, children = 0, firstName, lastName, email, phone, agreed, plan = 'full' }, baseUrl) {
   if (p.booking_terms && !agreed) throw fail('Please accept the booking terms');
   const quoted = await price(p, { checkIn, checkOut, adults, children });
   if (!quoted.bookable) throw fail(quoted.reason, 409);
+  if (plan === 'deposit' && !quoted.deposit) throw fail('This stay is too soon for a deposit: it is paid in full when booked');
   const link = await links.createLink({
     propertyId: p.id, checkIn, checkOut, adults: Number(adults), children: Number(children || 0),
     firstName, lastName, email, phone, amount: quoted.total, hours: LINK_HOURS, source: 'website',
+    plan: plan === 'deposit' ? 'deposit' : 'full',
   });
   try {
     return { checkout_url: await links.startPayment(link.token, baseUrl), token: link.token };

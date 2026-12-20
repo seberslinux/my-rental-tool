@@ -28,6 +28,8 @@ interface Link {
   first_name: string; last_name: string; email: string; phone: string | null;
   amount: number; airbnb: number | null; status: string; expires_at: string; error: string | null;
   smoobu_reservation_id: number | null; created_at: string; source?: string;
+  plan?: 'full' | 'deposit'; deposit?: number | null; balance?: number | null; balance_due?: string | null;
+  balance_paid_at?: string | null; balance_open?: boolean;
 }
 
 const CARD = 'bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)]';
@@ -348,7 +350,10 @@ export function DirectBookingPage({ initialPropertyId, isAdmin = false }: { init
       <div className={`${CARD} overflow-hidden`}>
         {links.length === 0 && <p className="p-4 text-[14px] text-[#717171]">No links yet.</p>}
         {links.map((l, i) => {
-          const s = STATUS[l.status] || { label: l.status, cls: 'bg-[#F0F0F0]' };
+          const overdue = l.balance_open && !!l.balance_due && l.balance_due < todayIso();
+          const s = l.balance_open
+            ? { label: overdue ? 'Balance overdue' : 'Deposit paid', cls: overdue ? 'bg-[#FDECEA] text-[#C13515]' : 'bg-[#FFF4E5] text-[#B25E09]' }
+            : STATUS[l.status] || { label: l.status, cls: 'bg-[#F0F0F0]' };
           return (
             <div key={l.id} className={`p-3 px-4 ${i ? 'border-t border-[#F0F0F0]' : ''}`}>
               <div className="flex items-center gap-2">
@@ -358,6 +363,10 @@ export function DirectBookingPage({ initialPropertyId, isAdmin = false }: { init
                 </div>
                 <span className={`text-[12px] font-semibold px-2 py-1 rounded-full whitespace-nowrap ${s.cls}`}>{s.label}</span>
               </div>
+              {l.plan === 'deposit' && l.deposit != null && l.balance != null && ['booked', 'booking', 'paid_unbooked'].includes(l.status) && (
+                <p className={`text-[12px] mt-1 ${overdue ? 'text-[#C13515]' : 'text-[#717171]'}`}>
+                  Deposit {rand(l.deposit)} paid · balance {rand(l.balance)} {l.balance_paid_at ? 'paid' : `due ${l.balance_due ? day(l.balance_due) : ''}`}
+                </p>)}
               {l.error && <p className="text-[12px] text-[#C13515] mt-1">{l.error}</p>}
               <div className="flex gap-3 mt-1.5 text-[13px]">
                 {['open', 'pending'].includes(l.status) && <>
@@ -366,6 +375,7 @@ export function DirectBookingPage({ initialPropertyId, isAdmin = false }: { init
                   <button onClick={() => act(l, 'cancel')} className="text-[#C13515] underline">Cancel</button>
                 </>}
                 {l.status === 'paid_unbooked' && <button onClick={() => act(l, 'retry')} className="text-[#222222] underline">Try booking again</button>}
+                {l.balance_open && <button onClick={() => copy(l)} className="text-[#222222] underline">{copied === l.id ? 'Copied' : 'Copy balance link'}</button>}
                 {l.status === 'booked' && l.smoobu_reservation_id && <span className="text-[#717171]">Smoobu booking {l.smoobu_reservation_id}</span>}
               </div>
             </div>);

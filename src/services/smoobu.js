@@ -199,21 +199,32 @@ async function blockDates(apartmentId, from, to, note = '', apiKey) {
 }
 
 /**
- * A guest's booking, as a direct booking already paid.
+ * A guest's booking, as a direct booking — paid in full, or (with
+ * `prepayment`) a deposit paid and the rest still open.
  *
  * `channelId` is the account's own "Direct booking" channel (see
- * directChannelId); Smoobu numbers channels per account.
+ * directChannelId); Smoobu numbers channels per account. Smoobu's own
+ * `deposit` field is a security deposit, so a deposit on the stay is a
+ * `prepayment` here.
  */
 async function createReservation({
   apartmentId, channelId, arrivalDate, departureDate, firstName, lastName = '', email, phone,
-  adults = 2, children = 0, price, notice = '',
+  adults = 2, children = 0, price, notice = '', prepayment = null,
 }, apiKey) {
   const client = getClient(apiKey);
   const res = await client.post('/reservations', {
     apartmentId, channelId, arrivalDate, departureDate,
     firstName, lastName, email, phone, adults, children,
-    price, priceStatus: 1, notice,
+    price, priceStatus: prepayment == null ? 1 : 0, notice,
+    ...(prepayment == null ? {} : { prepayment, prepaymentStatus: 1 }),
   });
+  return res.data;
+}
+
+/** A booking now paid in full: the balance after a deposit came in. */
+async function markReservationPaid(reservationId, apiKey) {
+  const client = getClient(apiKey);
+  const res = await client.put(`/reservations/${reservationId}`, { priceStatus: 1 });
   return res.data;
 }
 
@@ -352,6 +363,7 @@ async function sendGuestMessage(reservationId, subject, messageBody, apiKey) {
 
 module.exports = {
   createReservation,
+  markReservationPaid,
   directChannelId,
   setRatesForDates,
   getProperties,
