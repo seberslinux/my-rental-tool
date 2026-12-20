@@ -1245,6 +1245,17 @@ async function runMigrations() {
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS mcp_tokens_user ON mcp_tokens (user_id)`);
 
+  // Claude's summary of a guest conversation, kept until a newer message
+  // arrives: through_message_id is the last message it read.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS message_summaries (
+      booking_smoobu_id BIGINT PRIMARY KEY,
+      through_message_id BIGINT,
+      summary TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
   console.log('Database migrations complete.');
 }
 
