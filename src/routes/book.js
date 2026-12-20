@@ -136,6 +136,15 @@ router.get('/:slug', async (req, res) => {
     if (window.ResizeObserver) new ResizeObserver(sendHeight).observe(document.body);
     window.addEventListener('load', sendHeight); sendHeight();
   }
+  // And what the guest does, for the website's analytics: only the house,
+  // nights, plan and price, never who they are. Sent to the website alone.
+  var site = ${JSON.stringify(websiteOrigins())};
+  function tell(name, extra) {
+    if (!embed) return;
+    var msg = { type: 'sg-booking-event', name: name, house: slug };
+    for (var k in extra) msg[k] = extra[k];
+    for (var i = 0; i < site.length; i++) { try { window.parent.postMessage(msg, site[i]); } catch (e) { /* not that origin */ } }
+  }
   // Paystack's checkout opens as the whole page, never inside the website's frame.
   function toCheckout(url) {
     if (!embed) { window.location.href = url; return; }
@@ -194,6 +203,7 @@ router.get('/:slug', async (req, res) => {
       if (!res.ok) { $('price').innerHTML = '<span class="warn">' + (res.j.error || 'Not available') + '</span>'; $('form').className = 'hide'; return; }
       quote = res.j;
       if (!quote.bookable) { $('price').innerHTML = '<span class="warn">' + quote.reason + '</span>'; $('form').className = 'hide'; return; }
+      tell('select_dates', { nights: quote.nights });
       var d = quote.deposit;
       var stay = quote.nights + ' night' + (quote.nights === 1 ? '' : 's') + ', cleaning included';
       $('price').innerHTML = (quote.code
@@ -226,7 +236,10 @@ router.get('/:slug', async (req, res) => {
       first_name: $('first').value, last_name: $('last').value, email: $('email').value, phone: $('phone').value, agreed: hasTerms ? $('agreed').checked : true,
       plan: plan, code: quote && quote.code ? code : null, heard_from: $('heard').value || null,
     }) }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
-      if (res.ok && res.j.checkout_url) { toCheckout(res.j.checkout_url); return; }
+      if (res.ok && res.j.checkout_url) {
+        tell('begin_checkout', { nights: quote.nights, value: plan === 'deposit' && quote.deposit ? quote.deposit.amount : quote.total, plan: plan });
+        toCheckout(res.j.checkout_url); return;
+      }
       $('error').textContent = res.j.error || 'Could not start the payment.'; $('pay').disabled = false; $('pay').textContent = payText();
     }).catch(function () { $('error').textContent = 'Could not start the payment. Please try again.'; $('pay').disabled = false; });
   };
