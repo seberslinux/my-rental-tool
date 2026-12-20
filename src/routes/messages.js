@@ -62,7 +62,7 @@ async function bookingFor(req, res) {
   }
   const row = await getOne(
     `SELECT b.smoobu_id, b.guest_name, b.check_in, b.check_out, b.platform, b.property_id,
-            b.raw_payload, p.name AS property
+            b.status, b.num_guests AS adults, b.children, b.raw_payload, p.name AS property
        FROM bookings b JOIN properties p ON p.id = b.property_id
       WHERE b.smoobu_id = $1`,
     [id]
@@ -95,14 +95,18 @@ function channelLink(platform, raw) {
   return { label: 'Airbnb', url: `https://www.airbnb.com/hosting/reservations/details/${ref}` };
 }
 
-/** One conversation. Opening it is reading it. */
+/**
+ * One conversation. Opening it is reading it — unless `?peek=1`, which
+ * Claude uses so that looking through the inbox for someone does not
+ * clear what the app still shows as waiting.
+ */
 router.get('/:bookingId', async (req, res) => {
   const booking = await bookingFor(req, res);
   if (!booking) return;
   try {
     const messages = await conversation(booking.smoobu_id, await getApiKeyForUser(req.user.id));
     const latest = messages.length ? messages[messages.length - 1].id : null;
-    await markRead(booking.smoobu_id, latest, booking.property_id);
+    if (req.query.peek !== '1') await markRead(booking.smoobu_id, latest, booking.property_id);
     res.json({ booking, messages });
   } catch (err) {
     unreachable(res, err);

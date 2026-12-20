@@ -114,6 +114,7 @@ async function threads(properties, apiKey, { maxPages = 5 } = {}) {
 
   const state = await getAll('SELECT * FROM guest_message_state');
   const unreadFor = new Map(state.map((s) => [String(s.booking_smoobu_id), s]));
+  const stays = await staysFor(raw.map((t) => t.booking && t.booking.id).filter(Boolean));
 
   return raw
     .map((t) => {
@@ -121,22 +122,56 @@ async function threads(properties, apiKey, { maxPages = 5 } = {}) {
       if (!property || !t.booking) return null;
       const latest = t.latest_message || {};
       const st = unreadFor.get(String(t.booking.id));
+      const stay = stays.get(String(t.booking.id)) || {};
       return {
         booking_id: Number(t.booking.id),
         guest_name: t.booking.guest_name || 'Guest',
         property_id: property.id,
         property: property.name,
+        check_in: stay.check_in ? String(stay.check_in).slice(0, 10) : null,
+        check_out: stay.check_out ? String(stay.check_out).slice(0, 10) : null,
+        channel: stay.platform || null,
         latest: {
           id: Number(latest.id) || null,
           text: textOf(latest).slice(0, 160),
           // "YYYY-MM-DD HH:MM:SS", Smoobu's own clock.
           at: latest.created_at || null,
+          from: latestFrom(latest, st),
         },
         unread: isUnread(st),
       };
     })
     .filter(Boolean)
     .sort((a, b) => String(b.latest.at || '').localeCompare(String(a.latest.at || '')));
+}
+
+/** The stays these conversations are about, from this app's own bookings. */
+async function staysFor(bookingSmoobuIds) {
+  if (bookingSmoobuIds.length === 0) return new Map();
+  const rows = await getAll(
+    'SELECT smoobu_id, check_in, check_out, platform FROM bookings WHERE smoobu_id = ANY($1)',
+    [bookingSmoobuIds.map(Number)]
+  );
+  return new Map(rows.map((r) => [String(r.smoobu_id), r]));
+}
+
+/**
+ * Who wrote a thread's latest message: 'guest', 'you', or null when
+ * nothing says.
+ *
+ * Smoobu's thread list does not document the direction of its latest
+ * message, so its `type` is read when it is there (1 is the guest, as on
+ * a conversation's messages) and otherwise the webhook's record decides:
+ * the latest message is the guest's if it is the last one the webhook saw
+ * a guest write.
+ */
+function latestFrom(latest, st) {
+  const type = Number(latest && latest.type);
+  if (type === 1) return 'guest';
+  if (type === 2) return 'you';
+  const id = Number(latest && latest.id);
+  if (!id || !st || !st.last_guest_message_id) return null;
+  return Number(st.last_guest_message_id) === id ? 'guest' : null;
 }
 
 /** A guest message has arrived that nobody here has opened since. */
@@ -189,5 +224,5 @@ async function unreadCount(propertyIds = null) {
 
 module.exports = {
   conversation, threads, recordGuestMessage, markRead, unreadCount,
-  normaliseMessage, textOf, stripHtml, isUnread,
+  normaliseMessage, textOf, stripHtml, isUnread, latestFrom,
 };
