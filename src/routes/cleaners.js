@@ -12,6 +12,8 @@ const { notify } = require('../services/notify');
 const { isBlockedPlatform } = require('../services/analytics-calc');
 // One definition of a job that is still somebody's commitment.
 const { STILL_ON_SQL } = require('../services/job-life');
+// What of a cleaner may be sent back. Never the PIN hash.
+const { publicCleaner } = require('../services/public-cleaner');
 
 // Long enough that an owner can send it at their convenience, short
 // enough that a link forwarded once and forgotten does not stay live.
@@ -40,7 +42,7 @@ router.get('/', async (req, res) => {
     );
   }
 
-  res.json(cleaners);
+  res.json(cleaners.map(publicCleaner));
 });
 
 /**
@@ -450,7 +452,7 @@ router.get('/available-for-date', async (req, res) => {
     available.push(cleaner);
   }
 
-  res.json(available);
+  res.json(available.map(publicCleaner));
 });
 
 // Create a cleaner (one-step: profile + PIN + availability + properties)
@@ -517,6 +519,7 @@ router.post('/', async (req, res) => {
       flat_rate: flat_rate || 0,
       rate_type: rate_type || 'hourly',
       notes: notes || '',
+      has_pin: !!hashedPin,
     });
   } catch (err) {
     if (err.code === '23505') {
@@ -761,7 +764,7 @@ router.put('/:id', async (req, res) => {
 
   const updated = await getOne('SELECT * FROM cleaners WHERE id = $1', [req.params.id]);
   if (!updated) return res.status(404).json({ error: 'Cleaner not found' });
-  res.json(updated);
+  res.json(publicCleaner(updated));
 });
 
 // Delete a cleaner

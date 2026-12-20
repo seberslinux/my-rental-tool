@@ -13,6 +13,9 @@ const { notify, recentForCleaner } = require('../services/notify');
 const { ymd } = require('../services/cleaning-status');
 // Three things typed into one box are three things to tick off.
 const { splitItems } = require('../services/list-text');
+// What of a cleaner may be sent back. Never the PIN hash, not even to
+// the cleaner it belongs to.
+const { publicCleaner } = require('../services/public-cleaner');
 
 // Resolve the cleaner record for the logged-in user
 async function getMyCleanerRecord(req) {
@@ -47,7 +50,7 @@ router.get('/me', requireCleaner, async (req, res) => {
     'SELECT * FROM cleaner_availability_overrides WHERE cleaner_id = $1 ORDER BY date',
     [c.id]
   );
-  res.json(c);
+  res.json(publicCleaner(c));
 });
 
 // My jobs (with guest info + special requirements)

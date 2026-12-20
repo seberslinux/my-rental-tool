@@ -33,6 +33,9 @@ interface Cleaner {
   flat_rate: number;
   rate_type: string;
   notes: string;
+  // Whether they have a PIN. The PIN itself, hashed or not, never leaves
+  // the server.
+  has_pin?: boolean;
   properties: CleanerProperty[];
   availability: CleanerAvailability[];
   overrides: any[];
@@ -108,6 +111,7 @@ export function CleanersPage() {
   const [formRateType, setFormRateType] = useState('hourly');
   const [formPin, setFormPin] = useState('');
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingHasPin, setEditingHasPin] = useState(false);
   // Asking somebody to come, starting from the person rather than the day.
   const [askingCleaner, setAskingCleaner] = useState<any | null>(null);
   // Whose actual availability is being looked at.
@@ -226,6 +230,7 @@ export function CleanersPage() {
    */
   const handleEditCleaner = (cleaner: any, focus: 'details' | 'availability' = 'details') => {
     setEditingId(cleaner.id);
+    setEditingHasPin(!!cleaner.has_pin);
     setFocusAvailability(focus === 'availability');
     setFormName(cleaner.name || '');
     setFormPhone(cleaner.phone || '');
@@ -776,8 +781,10 @@ export function CleanersPage() {
                   onChange={(e) => setFormPin(e.target.value)}
                   className="w-full h-10 px-3 border border-[#EBEBEB] rounded-[8px] text-[13px] md:text-[14px] focus:outline-none focus:border-[#007AFF] focus:ring-1 focus:ring-[#007AFF]" />
                   <p className="mt-1 text-[11px] text-[#717171]">
-                    {editingId ?
+                    {editingId && editingHasPin ?
                     'Leave blank to keep their current PIN.' :
+                    editingId ?
+                    'No PIN yet. Set one here, or Invite lets them choose their own.' :
                     'Leave blank — Invite lets them choose their own.'}
                   </p>
 
