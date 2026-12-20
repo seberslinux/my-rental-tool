@@ -388,4 +388,25 @@ cron.schedule('0 4 * * 1', async () => {
   }
 });
 
+/**
+ * 09:00 daily (07:00 UTC): balances still open on deposit bookings.
+ *
+ * The one exception to "the app sends guests nothing on a schedule"
+ * above, and a narrow one: only a guest who booked with a deposit and
+ * still owes the balance, at most three messages (a week before the due
+ * date, three days before, on the day), each carrying the link to pay —
+ * which no Smoobu template can know. Sent through Smoobu's documented
+ * send path, into the booking's own conversation. Once it is overdue
+ * the owner is told, and nothing more goes to the guest.
+ */
+cron.schedule('0 7 * * *', async () => {
+  try {
+    const { remindBalances } = require('../services/payment-links');
+    const sent = await remindBalances();
+    if (sent.length) console.log(`Balance reminders: ${sent.length} sent.`);
+  } catch (err) {
+    console.error(`Balance reminders cron error: ${err.message}`);
+  }
+});
+
 console.log('Cron jobs scheduled (SAST/UTC+2).');

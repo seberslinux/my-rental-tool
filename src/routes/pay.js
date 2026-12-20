@@ -40,7 +40,9 @@ function stay(v) {
   <div class="row"><span>Check-out</span><span>${esc(day(v.check_out))}</span></div>
   <div class="row"><span>Nights</span><span>${v.nights}</span></div>
   <div class="row"><span>Guests</span><span>${esc(guests)}</span></div>
-  <div class="row total"><span>Total</span><span>${esc(money(v.amount, v.currency))}</span></div>`;
+  <div class="row total"><span>Total</span><span>${esc(money(v.amount, v.currency))}</span></div>${v.plan === 'deposit' ? `
+  <div class="row"><span>Deposit</span><span>${esc(money(v.deposit, v.currency))}</span></div>
+  <div class="row"><span>Balance, due by ${esc(day(v.balance_due))}</span><span>${esc(money(v.balance, v.currency))}</span></div>` : ''}`;
 }
 
 pay.get('/:token', async (req, res) => {
@@ -51,10 +53,15 @@ pay.get('/:token', async (req, res) => {
     const notice = req.query.e ? `<p class="warn">${esc(req.query.e)}</p>` : '';
     let action;
     if (v.status === 'open' || v.status === 'pending') {
-      action = `${notice}<form method="post" action="/pay/${encodeURIComponent(req.params.token)}/start"><button type="submit">Pay ${esc(money(v.amount, v.currency))}</button></form>
-        <p class="muted small">Card, Apple Pay or bank payment, through Paystack. The full amount is paid now. This offer is open until ${esc(new Date(v.expires_at).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Johannesburg' }))}.</p>`;
+      const now = v.plan === 'deposit' ? v.deposit : v.amount;
+      action = `${notice}<form method="post" action="/pay/${encodeURIComponent(req.params.token)}/start"><button type="submit">Pay ${esc(money(now, v.currency))}</button></form>
+        <p class="muted small">Card, Apple Pay or bank payment, through Paystack. ${v.plan === 'deposit' ? 'The deposit is paid now and the balance later, from this page.' : 'The full amount is paid now.'} This offer is open until ${esc(new Date(v.expires_at).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Johannesburg' }))}.</p>`;
+    } else if (v.status === 'booked' && v.balance_open) {
+      action = `${notice}<p class="ok">Deposit paid — your booking is confirmed.</p>
+        <form method="post" action="/pay/${encodeURIComponent(req.params.token)}/balance"><button type="submit">Pay the balance, ${esc(money(v.balance, v.currency))}</button></form>
+        <p class="muted small">Due by ${esc(day(v.balance_due))}. Card, Apple Pay or bank payment, through Paystack. We will also remind you before it is due.</p>`;
     } else if (v.status === 'booked') {
-      action = '<p class="ok">Paid — your booking is confirmed.</p><p class="muted small">Your receipt is on its way by email. We look forward to welcoming you.</p>';
+      action = `<p class="ok">${v.plan === 'deposit' ? 'Paid in full' : 'Paid'} — your booking is confirmed.</p><p class="muted small">Your receipt is on its way by email. We look forward to welcoming you.</p>`;
     } else if (v.status === 'booking') {
       action = '<p class="ok">Payment received — confirming your booking.</p><p class="muted small">Refresh this page in a moment.</p>';
     } else if (v.status === 'paid_unbooked') {
@@ -81,14 +88,23 @@ pay.post('/:token/start', async (req, res) => {
   }
 });
 
-// Paystack sends the guest back here; the link, not the query, says which payment.
+// The balance of a deposit booking: the same page, a second payment.
+pay.post('/:token/balance', async (req, res) => {
+  const back = (msg) => res.redirect(303, `/pay/${encodeURIComponent(req.params.token)}?e=${encodeURIComponent(msg)}`);
+  try {
+    res.redirect(303, await links.startBalance(req.params.token, baseUrl(req)));
+  } catch (err) {
+    if (err.status === 404) return res.redirect(303, `/pay/${encodeURIComponent(req.params.token)}`);
+    console.error('pay balance:', err.message);
+    back(err.status && err.status < 500 ? err.message : 'Payment could not be started. Please try again in a moment.');
+  }
+});
+
+// Paystack sends the guest back here; the link, not the query, says which
+// payment — the first one, the balance, or both.
 pay.get('/:token/return', async (req, res) => {
   try {
-    const l = await links.publicView(req.params.token);
-    if (l) {
-      const row = await require('../db/database').getOne('SELECT paystack_reference FROM payment_links WHERE token = $1', [req.params.token]);
-      if (row && row.paystack_reference) await links.settle(row.paystack_reference);
-    }
+    await links.settleForToken(req.params.token);
   } catch (err) {
     console.error('pay return:', err.message);
   }
