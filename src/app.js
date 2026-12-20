@@ -133,6 +133,7 @@ function buildApp({
   // and an Apply they press.
   app.use('/api/analytics', require('./routes/analytics'));
   app.use('/api/finances', require('./routes/finances'));
+  app.use('/api/money', require('./routes/money'));
   app.use('/api/maintenance', require('./routes/maintenance'));
   app.use('/api/users', require('./routes/users'));
   app.use('/api/cleaner-portal', require('./routes/cleaner-portal'));

@@ -11,7 +11,8 @@ import {
   LogOut,
   TrendingUp,
   Wifi,
-  Link2 } from
+  Link2,
+  Wallet } from
 'lucide-react';
 interface MorePageProps {
   onNavigate?: (tab: string) => void;
@@ -81,6 +82,18 @@ export function MorePage({ onNavigate, onLogout }: MorePageProps) {
             </div>
             <div className="flex-1 text-[16px] font-normal text-[#222222]">
               Competitors
+            </div>
+            <ChevronRight className="w-3.5 h-3.5 text-[#B0B0B0] shrink-0" strokeWidth={2} />
+          </div>
+
+          <div
+            className="flex items-center gap-3 p-3 px-4 min-h-[48px] active:bg-[#F7F7F7] cursor-pointer border-t border-[#F0F0F0]"
+            onClick={() => onNavigate && onNavigate('money')}>
+            <div className="w-[30px] h-[30px] rounded-[7px] bg-[#008A05] flex items-center justify-center shrink-0 text-white">
+              <Wallet className="w-4 h-4" strokeWidth={2} />
+            </div>
+            <div className="flex-1 text-[16px] font-normal text-[#222222]">
+              Money
             </div>
             <ChevronRight className="w-3.5 h-3.5 text-[#B0B0B0] shrink-0" strokeWidth={2} />
           </div>
