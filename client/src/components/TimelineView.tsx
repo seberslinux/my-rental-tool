@@ -89,15 +89,16 @@ export function TimelineView({
         {properties.map((prop) => {
           // Calculate segments for this property
           const propBookings = bookings.filter((b) => b.propId === prop.id);
-          const segments: {
+          type Segment = {
             booking: Booking;
             startIdx: number;
             endIdx: number;
             isFirst: boolean;
             isLast: boolean;
-          }[] = [];
+          };
+          const segments: Segment[] = [];
           propBookings.forEach((booking) => {
-            let currentSegment = null;
+            let currentSegment: Segment | null = null;
             dates.forEach((date, idx) => {
               // Inclusive of check-out; half a cell is trimmed off each
               // end below so the bar ends mid-check-out-day.
