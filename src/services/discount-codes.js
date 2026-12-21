@@ -3,8 +3,9 @@
  *
  * A guest who has stayed before is emailed a link to the booking page
  * with a code in it (?code=ANNA-7K3Q). The page takes the code off the
- * website price, and nothing on the website mentions codes: a guest who
- * has none never sees the idea.
+ * website price. A guest told their code another way can type it in
+ * under the price ("Have a code?"); the website's own pages do not
+ * mention codes.
  *
  * A code is for one guest and one booking by default: it is used up once
  * a booking with it is paid, and held while its checkout is open, so the
