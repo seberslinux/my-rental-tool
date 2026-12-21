@@ -93,6 +93,9 @@ router.get('/:slug', async (req, res) => {
   h1 { font-family:"Baskervville",Georgia,"Times New Roman",serif; font-weight:400; font-size:26px; line-height:1.2; margin-bottom:8px }
   button { font-family:inherit; border-radius:3px; font-size:14px; font-weight:400; letter-spacing:.14em; text-transform:uppercase; transition:background .2s }
   #pay:hover:not([disabled]) { background:var(--accent-d) }
+  .codebox { margin-top:10px; font-size:14px } .codeform { display:flex; gap:8px; margin-top:6px } .codeform input { flex:1; margin-top:0; text-transform:uppercase }
+  .codeform button { width:auto; height:44px; margin:0; padding:0 18px; background:#fff; color:var(--ink); border:1px solid var(--ink) }
+  button.link { width:auto; height:auto; margin:0; padding:0; background:none; color:var(--muted); font-size:14px; font-weight:300; letter-spacing:0; text-transform:none; text-decoration:underline; text-underline-offset:3px }
   .saving { margin-top:6px; padding-top:8px; border-top:1px solid var(--line); font-size:14px; color:var(--ink) }
   .cal { margin-top:16px } .cal-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px }
   .cal-head button { width:40px; height:40px; margin:0; background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:50%; font-size:18px; letter-spacing:0 }
@@ -127,6 +130,13 @@ router.get('/:slug', async (req, res) => {
     <label>Children<select id="children">${options(0, max - 1, 0)}</select></label>
   </div>
   <div class="price hide" id="price"></div>
+  <div class="codebox hide" id="codebox">
+    <button type="button" class="link" id="codeask" aria-expanded="false" aria-controls="codeform">Have a code?</button>
+    <div class="codeform hide" id="codeform">
+      <input type="text" id="codein" aria-label="Your code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32">
+      <button type="button" id="codeapply">Apply</button>
+    </div>
+  </div>
   <form id="form" class="hide" autocomplete="on">
     <div class="two">
       <label class="field">First name<input type="text" id="first" name="given-name" autocomplete="given-name" required></label>
@@ -243,6 +253,7 @@ router.get('/:slug', async (req, res) => {
           '<label class="plan" data-plan="full"><input type="radio" name="plan" value="full"><span>Pay ' + rand(quote.total) + ' now<small>the whole stay, nothing more to pay</small></span></label>' +
           '</div>' : '');
       $('form').className = '';
+      $('codebox').className = quote.code ? 'codebox hide' : 'codebox';
       var radios = document.querySelectorAll('input[name=plan]');
       for (var i = 0; i < radios.length; i++) { radios[i].checked = radios[i].value === (d ? 'deposit' : 'full'); radios[i].onchange = function () { setPlan(this.value); }; }
       setPlan(d ? 'deposit' : 'full');
@@ -251,6 +262,20 @@ router.get('/:slug', async (req, res) => {
   $('grid').addEventListener('click', function (e) { var d = e.target.getAttribute && e.target.getAttribute('data-d'); if (d && !e.target.disabled) pick(d); });
   $('prev').onclick = function () { view = new Date(Date.UTC(view.getUTCFullYear(), view.getUTCMonth() - 1, 1)); draw(); };
   $('next').onclick = function () { view = new Date(Date.UTC(view.getUTCFullYear(), view.getUTCMonth() + 1, 1)); draw(); };
+  // A code given by phone or message can be typed in; the server decides what it is worth.
+  $('codeask').onclick = function () {
+    var open = $('codeform').className !== 'codeform';
+    $('codeform').className = open ? 'codeform' : 'codeform hide';
+    this.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) $('codein').focus();
+  };
+  var applyCode = function () {
+    var v = $('codein').value.replace(/\s+/g, '').toUpperCase();
+    if (!v) return;
+    code = v; if (inDate && outDate) price();
+  };
+  $('codeapply').onclick = applyCode;
+  $('codein').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); applyCode(); } };
   $('adults').onchange = $('children').onchange = function () { if (inDate && outDate) price(); };
   $('form').onsubmit = function (e) {
     e.preventDefault(); $('error').textContent = '';

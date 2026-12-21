@@ -147,6 +147,8 @@ test('the booking page carries a well-formed code from the link and nothing else
   const bad = (await request(app).get('/book/the-loft?code=%3C%2Fscript%3E').expect(200)).text;
   assert.match(bad, /var code = null/);
   assert.doesNotMatch((await request(app).get('/book/the-loft').expect(200)).text, /discount code|Returning-guest discount, (?!' \+)/i);
+  // A guest told their code by phone can type it in: a quiet "Have a code?" under the price, shown once dates are priced.
+  assert.match((await request(app).get('/book/the-loft').expect(200)).text, /id="codebox"[^>]*>\s*<button[^>]*>Have a code\?<\/button>/);
 });
 
 test('only an admin can see or make codes', async () => {
