@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { LogIn, LogOut, Check, AlertCircle, ArrowRight, RefreshCw, Sparkles, ShoppingCart, X } from 'lucide-react';
+import { LogIn, LogOut, Check, AlertCircle, ArrowRight, RefreshCw, Sparkles, ShoppingCart, X, ChevronDown } from 'lucide-react';
 import { apiGet, Unauthorized } from '../data/session';
 import { PropertyRows, PropertyRow } from './PropertyRows';
-import { PeersSummary } from './PeersSummary';
+import { PeersSummaryCards, PeerSummaryRow } from './PeersSummary';
 
 /**
  * The home screen.
@@ -18,6 +18,7 @@ import { PeersSummary } from './PeersSummary';
  *
  * What is left is three questions, in the order somebody asks them:
  *
+ *   In short         today, how much needs doing, what is at risk
  *   Needs you        what will go wrong if I do nothing
  *   Your properties  what state is each one in, right now
  *   Next 7 days      what is coming, and is somebody on it
@@ -32,10 +33,28 @@ interface Need {
   subtitle: string;
   /** Information somebody can take off the front page without resolving it. */
   dismissible?: boolean;
+  /** More than a week out: true, but not this morning's problem. */
+  later?: boolean;
   severity?: string;
   detail?: string;
   action: {label: string;kind: string;property_id?: number;date?: string;block_id?: number;};
 }
+
+interface Risk {key: string;tone: 'red' | 'amber';text: string;nav?: string;}
+
+/** The three lines at the top, worded by the server from the same rows. */
+interface Summary {
+  today: string[];
+  next: string | null;
+  todo: {soon: number;later: number;first: string | null;};
+  risks: Risk[];
+}
+
+/**
+ * Ten points under the competitors' median is a risk; five is the
+ * normal state of things and already has its own label further down.
+ */
+const BEHIND = 10;
 
 interface HolidaySoon {
   name: string;label: string;kind: 'public' | 'school';
@@ -140,6 +159,9 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
   const [properties, setProperties] = useState<PropertyRow[]>([]);
   const [upcoming, setUpcoming] = useState<UpcomingRow[]>([]);
   const [money, setMoney] = useState<Money | null>(null);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [peers, setPeers] = useState<PeerSummaryRow[]>([]);
+  const [showLater, setShowLater] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [failed, setFailed] = useState(false);
@@ -148,13 +170,14 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
     try {
       const data = await apiGet<{
         needs: Need[];properties: PropertyRow[];upcoming: UpcomingRow[];money: Money | null;
-        supplies: Supply[];
+        supplies: Supply[];summary: Summary | null;
       }>(propertyId ? `/api/dashboard/today?property_id=${propertyId}` : '/api/dashboard/today');
       setNeeds(data.needs || []);
       setSupplies(data.supplies || []);
       setProperties(data.properties || []);
       setUpcoming(data.upcoming || []);
       setMoney(data.money || null);
+      setSummary(data.summary || null);
       setFailed(false);
     } catch (e) {
       // A 401 has already sent us back to the sign-in screen. Anything
@@ -166,12 +189,38 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
 
   useEffect(() => { load(); }, [propertyId]);
 
-  // The badge counts what is on the screen, because it reads the same
+  // Read once here rather than inside the card, so the line in the
+  // summary and the card further down cannot disagree.
+  useEffect(() => {
+    apiGet<{properties: PeerSummaryRow[];}>('/api/peers/summary').
+    then((d) => setPeers(d.properties || [])).
+    catch(() => setPeers([]));
+  }, []);
+
+  const soon = needs.filter((n) => !n.later);
+  const later = needs.filter((n) => n.later);
+  const listed = showLater ? needs : soon;
+
+  const risks: Risk[] = [
+  ...(summary?.risks || []),
+  ...peers.
+  filter((p) => !propertyId || p.id === propertyId).
+  flatMap((p) => {
+    const w = p.windows.find((x) => x.days === 30);
+    if (!w || w.own == null || w.median == null || w.median - w.own < BEHIND) return [];
+    return [{
+      key: `peers:${p.id}`, tone: 'amber' as const, nav: 'peers',
+      text: `${p.name} is ${w.median - w.own} points behind its competitors for the next 30 days`
+    }];
+  })];
+
+  // The badge counts what is on the screen — the items due this week,
+  // not the ones folded away as "later" — because it reads the same
   // state the list renders — but only the whole picture. The tab badge
   // is not filtered, so a list narrowed to one property must not tell it
   // that everything else has stopped needing you.
   useEffect(() => {
-    if (onNeedsChange && !propertyId) onNeedsChange(failed ? null : needs.length);
+    if (onNeedsChange && !propertyId) onNeedsChange(failed ? null : needs.filter((n) => !n.later).length);
   }, [needs, failed, onNeedsChange, propertyId]);
 
   /**
@@ -253,6 +302,56 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
 
   return (
     <>
+      {/* 0. In short. Three lines somebody can read before deciding
+             whether to scroll: today, how much needs doing, what could
+             cost money. Everything in it is spelled out further down. */}
+      {!failed && summary &&
+      <div className="mb-6 bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] px-4 py-1">
+          {[
+        {
+          label: 'Today',
+          lines: summary.today.length ? summary.today :
+          [summary.next ? `Nobody arriving or leaving. Next: ${summary.next}.` : 'Nobody arriving or leaving this week.'],
+          tone: ''
+        },
+        {
+          label: 'To do',
+          lines: [
+          summary.todo.soon === 0 ?
+          `Nothing this week${later.length ? ` · ${later.length} for later` : ''}.` :
+          `${soon.length} thing${soon.length === 1 ? '' : 's'} this week${soon[0] ? `, first: ${soon[0].title}` : ''}${later.length ? ` · ${later.length} for later` : ''}.`],
+          tone: soon.length ? 'text-[#D93900]' : 'text-[#0F6E56]'
+        }].
+        map((row, idx) =>
+        <div key={row.label} className={`flex gap-3 py-2.5 ${idx > 0 ? 'border-t border-[#F0F0F0]' : ''}`}>
+              <span className={`w-[52px] shrink-0 text-[12px] font-semibold uppercase tracking-[0.5px] pt-[3px] ${row.tone || 'text-[#B0B0B0]'}`}>{row.label}</span>
+              <div className="flex-1 min-w-0">
+                {row.lines.map((l) =>
+            <div key={l} className="text-[14px] text-[#222222] leading-snug">{l}</div>
+            )}
+              </div>
+            </div>
+        )}
+          <div className="flex gap-3 py-2.5 border-t border-[#F0F0F0]">
+            <span className={`w-[52px] shrink-0 text-[12px] font-semibold uppercase tracking-[0.5px] pt-[3px] ${
+          risks.some((r) => r.tone === 'red') ? 'text-[#C13515]' : risks.length ? 'text-[#B45309]' : 'text-[#0F6E56]'}`}>Risks</span>
+            <div className="flex-1 min-w-0">
+              {risks.length === 0 ?
+            <div className="text-[14px] text-[#222222] leading-snug">Nothing stands out.</div> :
+            risks.map((r) =>
+            <button
+              key={r.key}
+              onClick={() => r.nav && onNavigate && onNavigate(r.nav)}
+              className="block w-full text-left text-[14px] text-[#222222] leading-snug py-[1px]">
+                  <span className={`inline-block w-[7px] h-[7px] rounded-full mr-2 align-middle ${r.tone === 'red' ? 'bg-[#C13515]' : 'bg-[#E8913A]'}`} />
+                  {r.text}
+                </button>
+            )}
+            </div>
+          </div>
+        </div>
+      }
+
       {/* 1. What will go wrong if you do nothing. */}
       <div className="mb-6">
         <div className="text-[12px] font-semibold uppercase tracking-[0.5px] text-[#B0B0B0] pb-2">
@@ -272,14 +371,19 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
             </button>
           </div> :
 
-        needs.length === 0 ?
+        needs.length === 0 || (soon.length === 0 && !showLater) ?
         <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] px-4 py-3 flex items-center gap-2">
             <Check className="w-4 h-4 text-[#0F6E56]" />
-            <span className="text-[14px] text-[#222222]">Nothing needs you.</span>
+            <span className="text-[14px] text-[#222222] flex-1">{needs.length === 0 ? 'Nothing needs you.' : 'Nothing needs you this week.'}</span>
+            {later.length > 0 &&
+          <button onClick={() => setShowLater(true)} className="shrink-0 flex items-center gap-1 text-[13px] font-semibold text-[#717171]">
+                {later.length} later <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+          }
           </div> :
 
         <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] overflow-hidden">
-            {needs.map((n, idx) =>
+            {listed.map((n, idx) =>
           <div
             key={n.key}
             className={`flex items-center gap-3 px-4 py-3 ${idx > 0 ? 'border-t border-[#F0F0F0]' : ''}`}>
@@ -310,6 +414,16 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
               }
               </div>
           )}
+            {/* More than a week out. True, and one tap away, but not
+                something to be told again every morning until then. */}
+            {later.length > 0 &&
+          <button
+            onClick={() => setShowLater((v) => !v)}
+            className="w-full flex items-center justify-center gap-1 px-4 py-2.5 border-t border-[#F0F0F0] text-[13px] font-semibold text-[#717171]">
+                {showLater ? 'Hide what is more than a week away' : `${later.length} more, over a week away`}
+                <ChevronDown className={`w-3.5 h-3.5 ${showLater ? 'rotate-180' : ''}`} />
+              </button>
+          }
           </div>
         }
       </div>
@@ -423,10 +537,6 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
         </div>
       }
 
-      {/* How the selling compares: our occupancy against the
-             competitors read from Airbnb. Tapping opens the detail. */}
-      {!failed && <PeersSummary propertyId={propertyId} onOpen={onNavigate ? () => onNavigate('peers') : undefined} />}
-
       {/* 3. The state of each property, one row each. */}
       {!failed && <PropertyRows rows={properties} onChanged={load} onOpenBooking={onOpenBooking} />}
 
@@ -489,6 +599,20 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
               </div>
           )}
           </div>
+        </div>
+      }
+
+      {/* Last, and without the chart: where each property stands
+             against its competitors is a figure to glance at here and
+             a picture to study on its own page. The two charts took
+             most of this screen every morning. */}
+      {!failed && peers.filter((r) => !propertyId || r.id === propertyId).length > 0 &&
+      <div className="mb-6">
+          <div className="text-[12px] font-semibold uppercase tracking-[0.5px] text-[#B0B0B0] pb-2">
+            Against competitors on Airbnb
+          </div>
+          <PeersSummaryCards rows={peers} propertyId={propertyId} compact
+        onOpen={onNavigate ? () => onNavigate('peers') : undefined} />
         </div>
       }
     </>);

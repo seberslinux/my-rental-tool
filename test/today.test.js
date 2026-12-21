@@ -528,3 +528,56 @@ test('a clean nobody is doing cannot be put away', () => {
     }
   });
 });
+
+/**
+ * The summary at the top of Home, and the list under it speaking up
+ * only about this week.
+ */
+test('the summary says what happens today, what to do and what is at risk', () => {
+  const out = buildToday({
+    properties: props, today: TODAY,
+    stays: [
+      stay({ smoobu_id: 31, guest_name: 'Ann', check_in: '2026-08-08', check_out: TODAY }),
+      stay({ smoobu_id: 32, guest_name: 'Bo', check_in: '2026-08-22', check_out: '2026-08-24' }),
+    ],
+    jobs: [job({ id: 1, cleaning_date: TODAY, cleaner_id: 5, cleaner_name: 'Francesca' })],
+    balances: [
+      { id: 9, property_id: 1, first_name: 'Cy', currency: 'ZAR', balance: 4910, balance_due: '2026-08-05' },
+      { id: 10, property_id: 1, first_name: 'Di', currency: 'ZAR', balance: 2000, balance_due: '2026-08-13' },
+    ],
+  });
+
+  assert.deepEqual(out.summary.today, ['Ann leaves Hill Top Lodge by 10:00 · Francesca cleaning']);
+  assert.equal(out.summary.next, null, 'no "next" when something happens today');
+  const [first, second] = out.summary.risks;
+  assert.equal(first.tone, 'red', 'the overdue balance leads');
+  assert.match(first.text, /Cy's balance of R4,910 for Hill Top Lodge was due 5 Aug and is unpaid/);
+  assert.match(out.summary.risks.find((r) => r.key === 'balance:10').text, /is due 13 Aug/);
+  assert.ok(out.summary.risks.some((r) => r.key === 'unsold14'), 'most of the fortnight is unsold');
+  assert.ok(second);
+});
+
+test('a quiet day names the next thing coming, and a sold fortnight is no risk', () => {
+  const out = buildToday({
+    properties: props, today: TODAY,
+    stays: [stay({ smoobu_id: 41, guest_name: 'Eve', check_in: '2026-08-12', check_out: '2026-08-26' })],
+    jobs: [job({ id: 3, cleaning_date: '2026-08-11', cleaner_id: 5, cleaner_name: 'Francesca' })],
+  });
+  assert.deepEqual(out.summary.today, []);
+  assert.equal(out.summary.next, 'Eve arrives at Hill Top Lodge in 2 days');
+  assert.equal(out.summary.risks.filter((r) => r.key === 'unsold14').length, 0);
+});
+
+test('what is more than a week out is marked later, not counted as this week', () => {
+  const out = buildToday({
+    properties: props, today: TODAY,
+    stays: [
+      stay({ smoobu_id: 51, guest_name: 'Ann', check_in: '2026-08-08', check_out: TODAY }),
+      stay({ smoobu_id: 52, guest_name: 'Bo', check_in: '2026-08-22', check_out: '2026-08-24' }),
+    ],
+  });
+  const soon = out.needs.filter((n) => !n.later), later = out.needs.filter((n) => n.later);
+  assert.ok(soon.some((n) => n.key.startsWith('unstaffed')), "today's checkout with nobody cleaning is this week");
+  assert.ok(later.length > 0 && later.every((n) => n.sortAt > 7));
+  assert.deepEqual(out.summary.todo, { soon: soon.length, later: later.length, first: soon[0].title });
+});

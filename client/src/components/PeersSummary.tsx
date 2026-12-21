@@ -155,8 +155,10 @@ function PositionChart({ row, height }: { row: PeerSummaryRow; height: number })
     </div>);
 }
 
-export function PeersSummaryCards({ rows, propertyId = 0, onOpen, height = 240, showName = true }: {
+export function PeersSummaryCards({ rows, propertyId = 0, onOpen, height = 240, showName = true, compact = false }: {
   rows: PeerSummaryRow[]; propertyId?: number; onOpen?: () => void; height?: number; showName?: boolean;
+  /** The figures without the chart: Home says where you stand, Competitors shows why. */
+  compact?: boolean;
 }) {
   const shown = rows.filter((r) => !propertyId || r.id === propertyId);
   if (!shown.length) return null;
@@ -178,13 +180,13 @@ export function PeersSummaryCards({ rows, propertyId = 0, onOpen, height = 240, 
                 {onOpen && <ChevronRight className="w-4 h-4 text-[#B0B0B0]" />}
               </span>
             </div>
-            <p className="text-[13px] text-[#717171] mb-2">
+            <p className={`text-[13px] text-[#717171] ${compact ? '' : 'mb-2'}`}>
               Nights taken, next 30 days: <span className="font-semibold text-[#222222]">you {pct(w30?.own)}</span>
               {' · '}median {pct(w30?.median)}
               {p.benchmark_name && w30?.benchmark != null && <> · {p.benchmark_name} {pct(w30.benchmark)}</>}
               {w90 && <span className="text-[#B0B0B0]"> · 90 days: you {pct(w90.own)}, median {pct(w90.median)}</span>}
             </p>
-            <PositionChart row={p} height={height} />
+            {!compact && <PositionChart row={p} height={height} />}
           </div>);
       })}
     </div>);

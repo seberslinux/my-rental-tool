@@ -33,10 +33,18 @@ function registerOperations({ tool, call, ok, qs, read }) {
 
   tool('get_today', {
     title: 'Today',
-    description: 'The Home page: what needs somebody (such as a departure with no cleaner going, open maintenance, supplies to buy) upcoming: arrivals and departures for the next seven days with times, guests (first name), nights and the cleaner going; each property\'s state now (who is staying, next arrival, cleaning status, blocks); the money for the coming month; and supplies still to buy. Use it for "what is happening today/this week".',
+    description: 'The Home page: summary: how many things need doing this week and what is at risk (unsold nights, unpaid balances); what needs somebody (such as a departure with no cleaner going, open maintenance, supplies to buy; later: true means more than a week away) upcoming: arrivals and departures for the next seven days with times, guests (first name), nights and the cleaner going; each property\'s state now (who is staying, next arrival, cleaning status, blocks); the money for the coming month; and supplies still to buy. Use it for "what is happening today/this week".',
     inputSchema: { property_id: z.number().int().optional() },
     annotations: read,
-  }, async ({ property_id }, extra) => ok(scrub(await call(extra, { url: `/api/dashboard/today?${qs({ property_id })}` }))));
+  }, async ({ property_id }, extra) => {
+    const data = await call(extra, { url: `/api/dashboard/today?${qs({ property_id })}` });
+    // The summary's "today" and "next" lines are sentences with the
+    // guest's full name in them, which a field-by-field scrub cannot
+    // reach. `upcoming` carries the same facts with first names; the
+    // to-do counts and the risks have no surname in them and stay.
+    if (data && data.summary) data.summary = { todo: data.summary.todo, risks: data.summary.risks };
+    return ok(scrub(data));
+  });
 
   tool('list_maintenance', {
     title: 'Maintenance issues',
