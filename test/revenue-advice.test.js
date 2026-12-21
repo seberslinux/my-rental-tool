@@ -16,13 +16,14 @@ const listings = [
   { id: 13, name: 'Seaforest', property_id: 1, is_own: false, is_benchmark: false },
 ];
 
-test('the rest of this month, then three whole months', () => {
+test('the rest of this month, then four whole months', () => {
   const w = monthWindows(TODAY);
   assert.deepEqual(w.map((x) => [x.label, x.from, x.to, x.nights]), [
     ['December 2026', '2026-12-21', '2027-01-01', 11],
     ['January 2027', '2027-01-01', '2027-02-01', 31],
     ['February 2027', '2027-02-01', '2027-03-01', 28],
     ['March 2027', '2027-03-01', '2027-04-01', 31],
+    ['April 2027', '2027-04-01', '2027-05-01', 30],
   ]);
   assert.equal(nightsWithin('2027-01-30', '2027-02-03', '2027-02-01', '2027-03-01'), 2, 'only the nights inside the month');
 });
@@ -86,4 +87,26 @@ test('a month: our bookings, last year, and the competitors side by side', () =>
   assert.equal(jan.same_month_last_year, null, 'no history is said as null, not as zero');
   assert.equal(jan.airbnb.competitors_median_taken_pct, null);
   assert.equal(JSON.stringify(facts).includes('guest'), false, 'no guest details go to Claude');
+});
+
+test('the next three days: what is waiting, with no guest names', () => {
+  const { nextDaysFrom } = require('../src/services/revenue-advice');
+  const out = nextDaysFrom({
+    needs: [
+      { title: 'Svisi has not answered about Hill Top Lodge', subtitle: 'Cleaning today', sortAt: 0, tone: 'amber' },
+      { title: 'The loft has no cleaner', subtitle: 'In 9 days', sortAt: 9, tone: 'red' },
+    ],
+    upcoming: [
+      { kind: 'out', property: 'Hill Top Lodge', date: '2026-12-21', time: '10:00', sortAt: 0, guest: 'Sandra Gore', cleaner: { name: 'Svisi', status: 'pending' } },
+      { kind: 'in', property: 'The loft', date: '2026-12-23', time: '15:00', sortAt: 2, guest: 'Sam Guestson', nights: 3, guests: 2 },
+      { kind: 'in', property: 'The loft', date: '2026-12-30', time: '15:00', sortAt: 9, guest: 'Later Person' },
+    ],
+    summary: { risks: [{ key: 'unsold14' }, { key: 'balance:3' }] },
+  }, 2);
+  assert.equal(out.needs_doing.length, 1, 'only what falls in three days');
+  assert.equal(out.arrivals_and_departures.length, 2);
+  assert.equal(out.arrivals_and_departures[0].cleaner, 'Svisi, pending');
+  assert.equal(out.guest_conversations_waiting_for_a_reply, 2);
+  assert.equal(out.money_at_risk, 1);
+  assert.doesNotMatch(JSON.stringify(out), /Gore|Guestson|Sandra|Later/, 'no guest names');
 });
