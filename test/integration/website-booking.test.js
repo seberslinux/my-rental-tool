@@ -206,3 +206,32 @@ test('a test Paystack key keeps a property off the website: its checkout can be 
   await request(app).post('/book/the-loft/reserve').send({ check_in: inDays(5), check_out: inDays(7), adults: 2, first_name: 'Ana', email: 'ana@example.com' }).expect(404);
   assert.equal(paystackCalls.filter((c) => c.url.endsWith('/transaction/initialize')).length, 0);
 });
+
+test('a week or more takes the long-stay discount off the nightly rate, on the Airbnb figure and the direct price alike', async () => {
+  const admin = await seedUser({ role: 'admin' });
+  const p = await loft(admin);
+  const agent = await getAgent();
+  await loginAs(agent, admin);
+  const q = async (nights) => (await request(app).get(`/book/the-loft/price?check_in=${inDays(5)}&check_out=${inDays(5 + nights)}&adults=2`).expect(200)).body;
+
+  // A new house starts on 10% for a week and 20% for four weeks.
+  const settings = (await switchOn(agent, p).expect(200)).body;
+  assert.deepEqual([settings.weekly_discount, settings.monthly_discount], [10, 20]);
+
+  assert.equal((await q(6)).long_stay, null, 'six nights is not a week');
+  const week = await q(7);
+  assert.deepEqual(week.long_stay, { percent: 10, from_nights: 7, kind: 'weekly' });
+
+  // Switched off, the same week costs the full nightly rate.
+  await switchOn(agent, p, { weekly_discount: 0 }).expect(200);
+  const full = await q(7);
+  assert.equal(full.long_stay, null);
+  const expected = full.airbnb_total - 0.1 * (full.airbnb_total - 500);
+  assert.ok(Math.abs(week.airbnb_total - expected) <= 10, `10% off the nights, not the R500 cleaning: ${week.airbnb_total} vs ${expected}`);
+  assert.ok(week.total < full.total, 'the direct price comes down with it');
+  assert.ok(week.total < week.airbnb_total, 'and stays below Airbnb');
+
+  // Leaving a percentage out keeps it; a silly one is refused.
+  assert.equal((await switchOn(agent, p).expect(200)).body.weekly_discount, 0);
+  await switchOn(agent, p, { monthly_discount: 80 }).expect(400);
+});

@@ -72,7 +72,8 @@ const balanceCents = (l) => (l.plan === 'deposit' ? l.amount_cents - l.deposit_c
 
 async function propertyFor(propertyId) {
   const p = await getOne(
-    `SELECT id, name, smoobu_id, COALESCE(base_currency, 'ZAR') AS currency, COALESCE(guest_markup_airbnb, 0) AS airbnb_markup
+    `SELECT id, name, smoobu_id, COALESCE(base_currency, 'ZAR') AS currency, COALESCE(guest_markup_airbnb, 0) AS airbnb_markup,
+            COALESCE(weekly_discount_percent, 0) AS weekly_discount, COALESCE(monthly_discount_percent, 0) AS monthly_discount
        FROM properties WHERE id = $1`, [propertyId]
   );
   if (!p) throw fail('Property not found', 404);
@@ -101,6 +102,23 @@ async function nightsInSmoobu(p, checkIn, checkOut) {
     out.push({ date: d, price: v ? Number(v.price) || 0 : 0, available: Boolean(v && Number(v.available)), minStay: v ? Number(v.min_length_of_stay) || null : null });
   }
   return out;
+}
+
+const WEEK_NIGHTS = 7;
+const MONTH_NIGHTS = 28;
+
+/**
+ * The long-stay discount for a stay of this length: Airbnb's weekly
+ * discount from 7 nights and its monthly one from 28, whichever is the
+ * longer the stay reaches. It comes off the nightly rates, never the
+ * cleaning fee, exactly as Airbnb applies it, so the Airbnb figure a
+ * guest is shown stays true and the direct price stays below it.
+ */
+function longStay(nights, { weekly = 0, monthly = 0 } = {}) {
+  const w = Math.max(0, Math.min(60, Number(weekly) || 0)), m = Math.max(0, Math.min(60, Number(monthly) || 0));
+  if (nights >= MONTH_NIGHTS && m > 0) return { percent: m, from_nights: MONTH_NIGHTS, kind: 'monthly' };
+  if (nights >= WEEK_NIGHTS && w > 0) return { percent: w, from_nights: WEEK_NIGHTS, kind: 'weekly' };
+  return null;
 }
 
 function checkDates(checkIn, checkOut) {
@@ -134,7 +152,12 @@ async function quote({ propertyId, checkIn, checkOut, discountPercent = DEFAULT_
   // available anyway).
   const priced = days.filter((d) => d.price > 0).map((d) => d.price);
   const price = priced.length ? comparable.fromRates({ rates: priced, markupPercent: Number(p.airbnb_markup), cleaning }) : null;
-  const airbnb = price ? roundTo10(comparable.stayTotal(price)) : 0;
+  // A long stay is cheaper on Airbnb too: its discount comes off the
+  // nightly part of the stay, and the direct price follows from there.
+  const full = price ? comparable.stayTotal(price) : 0;
+  const stay = price ? longStay(nights, { weekly: p.weekly_discount, monthly: p.monthly_discount }) : null;
+  const stayOff = stay ? Math.round(Math.max(0, full - cleaning) * stay.percent / 100) : 0;
+  const airbnb = price ? roundTo10(full - stayOff) : 0;
   const discount = Number.isFinite(Number(discountPercent)) ? Number(discountPercent) : DEFAULT_DISCOUNT;
   const minStay = days[0] ? days[0].minStay : null;
   return {
@@ -144,6 +167,7 @@ async function quote({ propertyId, checkIn, checkOut, discountPercent = DEFAULT_
     rates: Math.round(rates), rates_basis: comparable.BASE_RATE_BASIS, cleaning, airbnb_markup: Number(p.airbnb_markup),
     airbnb_price: price,
     airbnb_total: airbnb,
+    long_stay: stay ? { ...stay, airbnb_amount: stayOff } : null,
     discount_percent: discount,
     direct_total: roundTo10(airbnb * (1 - discount / 100)),
     available: taken.length === 0 && unpriced.length === 0,
@@ -496,5 +520,5 @@ async function remindBalances({ today = todayYmd(), notifyImpl } = {}) {
 module.exports = {
   byReference, quote, createLink, listLinks, byId, cancelLink, publicView, startPayment, settle, retryBooking,
   depositTerms, startBalance, settleForToken, reminderStage, remindBalances,
-  DEFAULT_DISCOUNT, DEPOSIT_PERCENT, BALANCE_DAYS_BEFORE, DEPOSIT_MIN_LEAD_DAYS,
+  longStay, DEFAULT_DISCOUNT, DEPOSIT_PERCENT, BALANCE_DAYS_BEFORE, DEPOSIT_MIN_LEAD_DAYS,
 };

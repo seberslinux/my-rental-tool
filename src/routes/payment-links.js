@@ -104,7 +104,7 @@ router.put('/website/:propertyId', requireRole('admin'), async (req, res) => {
   if (!inScope(req, id)) return res.status(404).json({ error: 'Property not found' });
   try {
     const b = req.body || {};
-    res.json(await site.saveSettings(id, { enabled: Boolean(b.enabled), slug: b.slug, terms: b.terms }));
+    res.json(await site.saveSettings(id, { enabled: Boolean(b.enabled), slug: b.slug, terms: b.terms, weeklyDiscount: b.weekly_discount, monthlyDiscount: b.monthly_discount }));
   } catch (err) { send(res, err); }
 });
 

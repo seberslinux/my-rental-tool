@@ -100,6 +100,7 @@ async function price(p, { checkIn, checkOut, adults = 2, children = 0, code = nu
     bookable: !why, reason: why,
     check_in: q.check_in, check_out: q.check_out, nights: q.nights,
     total, airbnb_total: q.airbnb_total, discount_percent: q.discount_percent, currency: q.currency,
+    long_stay: q.long_stay ? { percent: q.long_stay.percent, from_nights: q.long_stay.from_nights, kind: q.long_stay.kind } : null,
     before_code: off ? q.direct_total : null,
     code: c && c.id ? { code: c.code, percent: c.percent, amount: off, id: c.id } : null,
     code_error: c && c.error ? c.error : null,
@@ -145,19 +146,30 @@ async function reserve(p, { checkIn, checkOut, adults = 2, children = 0, firstNa
 
 /** For the owner: each property's website settings. */
 async function settings(propertyId) {
-  const p = await getOne('SELECT id, name, public_booking, booking_slug, booking_terms FROM properties WHERE id = $1', [propertyId]);
+  const p = await getOne('SELECT id, name, public_booking, booking_slug, booking_terms, weekly_discount_percent, monthly_discount_percent FROM properties WHERE id = $1', [propertyId]);
   if (!p) return null;
-  return { property_id: p.id, enabled: p.public_booking, slug: p.booking_slug || slugify(p.name), terms: p.booking_terms || '', paystack: await liveKey(p.id) };
+  return { property_id: p.id, enabled: p.public_booking, slug: p.booking_slug || slugify(p.name), terms: p.booking_terms || '',
+    weekly_discount: p.weekly_discount_percent, monthly_discount: p.monthly_discount_percent, paystack: await liveKey(p.id) };
 }
 
-async function saveSettings(propertyId, { enabled, slug, terms }) {
+/** A long-stay percentage as saved: 0 (none) to 60, or the value it had. */
+function stayPercent(value, was) {
+  if (value == null || value === '') return was;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > 60) throw fail('A long-stay discount is 0 to 60%');
+  return n;
+}
+
+async function saveSettings(propertyId, { enabled, slug, terms, weeklyDiscount, monthlyDiscount }) {
   const s = String(slug || '').trim().toLowerCase();
   if (!SLUG.test(s) || s.length > 40) throw fail('The address may use a–z, 0–9 and dashes, e.g. the-loft');
   const taken = await getOne('SELECT id FROM properties WHERE booking_slug = $1 AND id <> $2', [s, propertyId]);
   if (taken) throw fail('Another property already uses that address', 409);
   if (enabled && !(await liveKey(propertyId))) throw fail('The website needs this property\'s live Paystack key (a test key lets anyone book without paying)', 409);
-  await run('UPDATE properties SET public_booking = $2, booking_slug = $3, booking_terms = $4 WHERE id = $1',
-    [propertyId, Boolean(enabled), s, terms ? String(terms).slice(0, 4000) : null]);
+  const was = await getOne('SELECT weekly_discount_percent AS w, monthly_discount_percent AS m FROM properties WHERE id = $1', [propertyId]);
+  if (!was) throw fail('Property not found', 404);
+  await run('UPDATE properties SET public_booking = $2, booking_slug = $3, booking_terms = $4, weekly_discount_percent = $5, monthly_discount_percent = $6 WHERE id = $1',
+    [propertyId, Boolean(enabled), s, terms ? String(terms).slice(0, 4000) : null, stayPercent(weeklyDiscount, was.w), stayPercent(monthlyDiscount, was.m)]);
   cache.delete(propertyId);
   return settings(propertyId);
 }

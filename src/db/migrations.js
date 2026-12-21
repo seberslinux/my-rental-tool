@@ -1343,6 +1343,11 @@ async function runMigrations() {
     )
   `);
 
+  // Long-stay discounts, as the Airbnb listing gives them: a week or
+  // more, and four weeks or more, off the nightly rates.
+  await pool.query(`ALTER TABLE properties ADD COLUMN IF NOT EXISTS weekly_discount_percent INTEGER NOT NULL DEFAULT 10`);
+  await pool.query(`ALTER TABLE properties ADD COLUMN IF NOT EXISTS monthly_discount_percent INTEGER NOT NULL DEFAULT 20`);
+
   console.log('Database migrations complete.');
 }
 
