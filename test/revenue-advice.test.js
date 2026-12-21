@@ -1,0 +1,89 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { buildFacts, monthWindows, nightsWithin } = require('../src/services/revenue-advice');
+
+/**
+ * The figures Claude is shown. If these are wrong the advice is wrong
+ * with great confidence, so the arithmetic is pinned here.
+ */
+
+const TODAY = '2026-12-21';
+const props = [{ id: 1, name: 'Hill Top Lodge', base_currency: 'ZAR', max_guests: 4 }];
+const listings = [
+  { id: 10, name: 'Ours', property_id: 1, is_own: true, is_benchmark: false },
+  { id: 11, name: "Tal's house", property_id: 1, is_own: false, is_benchmark: true },
+  { id: 12, name: 'Sea Song', property_id: 1, is_own: false, is_benchmark: false },
+  { id: 13, name: 'Seaforest', property_id: 1, is_own: false, is_benchmark: false },
+];
+
+test('the rest of this month, then three whole months', () => {
+  const w = monthWindows(TODAY);
+  assert.deepEqual(w.map((x) => [x.label, x.from, x.to, x.nights]), [
+    ['December 2026', '2026-12-21', '2027-01-01', 11],
+    ['January 2027', '2027-01-01', '2027-02-01', 31],
+    ['February 2027', '2027-02-01', '2027-03-01', 28],
+    ['March 2027', '2027-03-01', '2027-04-01', 31],
+  ]);
+  assert.equal(nightsWithin('2027-01-30', '2027-02-03', '2027-02-01', '2027-03-01'), 2, 'only the nights inside the month');
+});
+
+test('a month: our bookings, last year, and the competitors side by side', () => {
+  const facts = buildFacts({
+    today: TODAY, properties: props, listings,
+    bookings: [
+      { property_id: 1, check_in: '2027-02-10', check_out: '2027-02-14', status: 'confirmed', price_per_night: 3000, created_at: '2026-12-15' },
+      { property_id: 1, check_in: '2027-02-20', check_out: '2027-02-22', status: 'cancelled', price_per_night: 3000, created_at: '2026-12-15' },
+      { property_id: 1, check_in: '2026-02-01', check_out: '2026-02-15', status: 'confirmed', price_per_night: 2500, created_at: '2025-11-01' },
+    ],
+    blocks: [{ property_id: 1, date: '2027-02-01', end_date: '2027-02-03' }],
+    rates: [
+      { property_id: 1, date: '2027-02-05', price: 2400, min_stay: 2, available: 1 },
+      { property_id: 1, date: '2027-02-06', price: 2800, min_stay: 2, available: 1 },
+      { property_id: 1, date: '2027-02-11', price: 9999, min_stay: 2, available: 0 },
+    ],
+    peerCalendar: [
+      { listing_id: 10, month: '2027-02', nights: 28, taken: 7 },
+      { listing_id: 11, month: '2027-02', nights: 28, taken: 21 },
+      { listing_id: 12, month: '2027-02', nights: 28, taken: 14 },
+      { listing_id: 13, month: '2027-02', nights: 28, taken: 0 },
+    ],
+    peerPrices: [
+      { listing_id: 10, month: '2027-02', nightly: 4200 },
+      { listing_id: 11, month: '2027-02', nightly: 5000 },
+      { listing_id: 12, month: '2027-02', nightly: 3600 },
+    ],
+    peerNewlyTaken: [{ listing_id: 11, month: '2027-02', nights: 5 }],
+    autoPricing: [{ property_id: 1, mode: 'suggest', floor: 2000, ceiling: 6000 }],
+    holidays: [{ start: '2027-03-21', end: '2027-03-21', name: 'Human Rights Day', label: 'South Africa' }],
+  });
+
+  const house = facts.properties[0];
+  assert.equal(house.benchmark, "Tal's house");
+  assert.equal(house.competitors_watched, 3);
+  assert.deepEqual(house.automatic_pricing, { mode: 'suggest', floor: 2000, ceiling: 6000 });
+
+  const feb = house.months.find((m) => m.month === 'February 2027');
+  assert.equal(feb.booked_nights, 4, 'the cancelled booking does not count');
+  assert.equal(feb.blocked_nights, 2);
+  assert.equal(feb.open_nights, 22);
+  assert.equal(feb.occupancy_pct, 15, '4 of the 26 nights that can be sold');
+  assert.equal(feb.booked_revenue, 12000);
+  assert.equal(feb.nights_booked_in_last_14_days, 4);
+  assert.deepEqual(feb.same_month_last_year, { occupancy_pct: 50, average_nightly: 2500 });
+  assert.deepEqual(feb.base_rate_open_nights, { average: 2600, lowest: 2400, highest: 2800 }, 'only nights still open');
+  assert.equal(feb.minimum_stay_open_nights, 2);
+
+  assert.equal(feb.airbnb.our_nights_taken_pct, 25);
+  assert.equal(feb.airbnb.competitors_median_taken_pct, 50);
+  assert.equal(feb.airbnb.competitors_fuller_than_us, 2);
+  assert.equal(feb.airbnb.benchmark_taken_pct, 75);
+  assert.equal(feb.airbnb.our_asking_nightly, 4200);
+  assert.equal(feb.airbnb.competitors_median_asking_nightly, 4300);
+  assert.deepEqual(feb.airbnb.competitors_asking_range, { lowest: 3600, highest: 5000 });
+  assert.equal(feb.airbnb.competitors_median_nights_newly_taken_last_14_days, 0);
+
+  const jan = house.months.find((m) => m.month === 'January 2027');
+  assert.equal(jan.same_month_last_year, null, 'no history is said as null, not as zero');
+  assert.equal(jan.airbnb.competitors_median_taken_pct, null);
+  assert.equal(JSON.stringify(facts).includes('guest'), false, 'no guest details go to Claude');
+});
