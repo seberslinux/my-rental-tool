@@ -247,7 +247,7 @@ router.get('/:slug', async (req, res) => {
       if (!quote.bookable) { $('price').innerHTML = '<span class="warn">' + quote.reason + '</span>'; $('form').className = 'hide'; return; }
       count('select_dates');
       var d = quote.deposit;
-      var stay = quote.nights + ' night' + (quote.nights === 1 ? '' : 's') + ', cleaning included';
+      var stay = quote.nights + ' night' + (quote.nights === 1 ? '' : 's') + ' · cleaning fee included';
       $('price').innerHTML = (quote.code
         ? '<div class="row" style="border:0"><span>' + stay + '</span><span>' + rand(quote.before_code) + '</span></div>' +
           '<div class="row" style="border:0"><span>Returning-guest discount, ' + quote.code.percent + '%</span><span>−' + rand(quote.code.amount) + '</span></div>' +
