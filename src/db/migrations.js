@@ -1298,6 +1298,10 @@ async function runMigrations() {
   await pool.query(`CREATE INDEX IF NOT EXISTS site_events_day ON site_events (day, kind)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS site_events_visitor ON site_events (visitor, day)`);
   await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS visit_source TEXT`);
+  // What kind of visitor: phone/tablet/desktop, the browser's language, the IP's country.
+  await pool.query(`ALTER TABLE site_events ADD COLUMN IF NOT EXISTS device TEXT`);
+  await pool.query(`ALTER TABLE site_events ADD COLUMN IF NOT EXISTS lang TEXT`);
+  await pool.query(`ALTER TABLE site_events ADD COLUMN IF NOT EXISTS country TEXT`);
 
   // A stay that was extended (src/services/stay-extensions.js). Smoobu
   // cannot move a booking's dates, so the extra nights are a booking of

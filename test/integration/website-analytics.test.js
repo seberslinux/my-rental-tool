@@ -13,7 +13,7 @@ const smoobu = require('../../src/services/smoobu');
 const paystack = require('../../src/services/paystack');
 const notifyModule = require('../../src/services/notify');
 const accounts = require('../../src/services/payment-accounts');
-const { classify } = require('../../src/services/site-analytics');
+const { classify, deviceOf, languageOf, countryOf } = require('../../src/services/site-analytics');
 const { pool } = require('../../src/db/database');
 
 let app;
@@ -142,6 +142,47 @@ test('a website booking remembers where its visit came from; the report adds it 
   assert.equal(r.unmatched_bookings, 1, "Dee's booking, whose visit we never saw");
   assert.deepEqual(r.pages[0], { path: '/', views: 2, visitors: 2 });
   assert.deepEqual(r.campaigns, [{ source: 'Instagram', campaign: 'summer', visitors: 1 }]);
+});
+
+test('device, language and country are read from the request, not from anything stored about the person', () => {
+  assert.equal(deviceOf(SAFARI), 'phone');
+  assert.equal(deviceOf(CHROME), 'desktop');
+  assert.equal(deviceOf('Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 Chrome/140.0 Safari/537.36'), 'tablet');
+  assert.equal(deviceOf('Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148'), 'tablet');
+  assert.equal(languageOf('en-ZA,en;q=0.9,af;q=0.8'), 'en');
+  assert.equal(languageOf('de'), 'de');
+  assert.equal(languageOf('*'), null);
+  assert.equal(languageOf(undefined), null);
+  assert.equal(countryOf('41.0.0.1'), 'ZA');
+  assert.equal(countryOf('::ffff:8.8.8.8'), 'US');
+  assert.equal(countryOf('127.0.0.1'), null, 'a private address has no country');
+  assert.equal(countryOf('not an address'), null);
+});
+
+test('the report splits visitors by device, country and language', async () => {
+  const admin = await seedUser({ role: 'admin' });
+  const agent = await getAgent();
+  await loginAs(agent, admin);
+
+  // Ana: a phone in South Africa, in English, who looks at dates. Bert: a computer in the US, in German.
+  await visit('41.0.0.1', SAFARI, { k: 'pageview', p: '/' }).set('Accept-Language', 'en-ZA,en;q=0.9');
+  await visit('41.0.0.1', SAFARI, { k: 'pageview', p: '/the-scarborough-loft/' }).set('Accept-Language', 'en-ZA,en;q=0.9');
+  await visit('41.0.0.1', SAFARI, { k: 'book_click', p: '/the-scarborough-loft/' }).set('Accept-Language', 'en-ZA,en;q=0.9');
+  await visit('8.8.8.8', CHROME, { k: 'pageview', p: '/' }).set('Accept-Language', 'de-DE,de;q=0.9,en;q=0.8');
+  // A visit counted before any of this was recorded.
+  await pool.query(`INSERT INTO site_events (day, kind, path, visitor, source) VALUES (CURRENT_DATE, 'pageview', '/', 'earlier', 'Direct')`);
+
+  const stored = (await pool.query(`SELECT device, lang, country FROM site_events WHERE visitor <> 'earlier' ORDER BY id`)).rows;
+  assert.deepEqual(stored[0], { device: 'phone', lang: 'en', country: 'ZA' });
+  assert.deepEqual(stored[3], { device: 'desktop', lang: 'de', country: 'US' });
+  const columns = (await pool.query(`SELECT column_name FROM information_schema.columns WHERE table_name = 'site_events'`)).rows.map((c) => c.column_name);
+  assert.ok(!columns.some((c) => /ip|address|agent/.test(c)), 'no address and no browser string is kept');
+
+  const { body: r } = await agent.get('/api/website-analytics?days=7').expect(200);
+  const rows = (g) => g.map((x) => [x.key, x.visitors, x.book_clicks]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  assert.deepEqual(rows(r.devices), [['desktop', 1, 0], [null, 1, 0], ['phone', 1, 1]]);
+  assert.deepEqual(rows(r.countries), [[null, 1, 0], ['US', 1, 0], ['ZA', 1, 1]]);
+  assert.deepEqual(rows(r.languages), [['de', 1, 0], ['en', 1, 1], [null, 1, 0]]);
 });
 
 test('only admins see the Website page', async () => {

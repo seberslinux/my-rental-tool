@@ -14,9 +14,19 @@
  * (gclid: Google Ads, fbclid: Facebook/Instagram), then the site that
  * linked here. A visit with no referrer is "Direct". Pages reached from
  * our own pages have no source of their own: the visit's first page has it.
+ *
+ * ## What kind of visitor
+ * Three coarse facts are kept with each event: the device (phone, tablet
+ * or computer, from the browser's name), the browser's first language, and
+ * the country the IP address is registered in. The country comes from a
+ * public-domain table shipped with the app (geo-whois-asn-country, CC0),
+ * so the address is looked up here and never sent anywhere. It is the
+ * country of the network's registration, which for a phone or a company
+ * network can differ from where the person is.
  */
 
 const crypto = require('crypto');
+const fs = require('fs');
 const { getOne, getAll, run } = require('../db/database');
 
 const KINDS = ['pageview', 'book_click', 'whatsapp_click', 'email_click', 'search_dates', 'select_dates', 'begin_checkout'];
@@ -99,20 +109,54 @@ async function visitorId(ip, ua, day = today()) {
 
 const isBot = (ua) => !ua || BOTS.test(ua);
 
+/** 'phone', 'tablet' or 'desktop', from the browser's name. */
+function deviceOf(ua) {
+  const s = String(ua || '');
+  if (/ipad|tablet|kindle|silk|playbook/i.test(s) || (/android/i.test(s) && !/mobile/i.test(s))) return 'tablet';
+  if (/mobi|iphone|ipod|android|windows phone/i.test(s)) return 'phone';
+  return 'desktop';
+}
+
+/** The browser's first language as a short code ('en', 'de'), from Accept-Language. */
+function languageOf(header) {
+  const m = /^\s*([a-z]{2,3})(?:[-_][a-z0-9]+)*\s*(?:[,;]|$)/i.exec(String(header || ''));
+  return m ? m[1].toLowerCase() : null;
+}
+
+let countries; // the reader, or false when the table could not be loaded
+/** The two-letter country an IP address is registered in, or null. */
+function countryOf(ip) {
+  if (countries === undefined) {
+    try {
+      const { Reader } = require('mmdb-lib');
+      countries = new Reader(fs.readFileSync(require.resolve('@ip-location-db/geo-whois-asn-country-mmdb/geo-whois-asn-country.mmdb')));
+    } catch (err) {
+      console.error('visitor countries unavailable:', err.message);
+      countries = false;
+    }
+  }
+  if (!countries || !ip) return null;
+  try {
+    const hit = countries.get(String(ip).replace(/^::ffff:/i, ''));
+    const code = hit && hit.country_code;
+    return /^[A-Z]{2}$/.test(code || '') ? code : null;
+  } catch { return null; }
+}
+
 /**
  * Records one thing a visitor did. Returns false when it was not counted
  * (a bot, or not something we count).
  */
-async function record({ kind, path, house, referrer, utm_source, utm_medium, utm_campaign, gclid, fbclid, ip, ua }) {
+async function record({ kind, path, house, referrer, utm_source, utm_medium, utm_campaign, gclid, fbclid, ip, ua, lang }) {
   if (!KINDS.includes(kind) || isBot(ua)) return false;
   const day = today();
   const visitor = await visitorId(ip, ua, day);
   const src = kind === 'pageview' ? classify({ referrer, utm_source, utm_medium, utm_campaign, gclid, fbclid }) : null;
   await run(
-    `INSERT INTO site_events (day, kind, path, house, visitor, source, medium, campaign, referrer_host)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    `INSERT INTO site_events (day, kind, path, house, visitor, source, medium, campaign, referrer_host, device, lang, country)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [day, kind, clip(path, 200), clip(house, 60), visitor, src && src.source, src && src.medium, src && src.campaign,
-      src && src.source !== 'Direct' ? hostOf(referrer) : null]
+      src && src.source !== 'Direct' ? hostOf(referrer) : null, deviceOf(ua), languageOf(lang), countryOf(ip)]
   );
   return true;
 }
@@ -179,6 +223,21 @@ async function report({ from, to }) {
       GROUP BY 1, 2 ORDER BY visitors DESC LIMIT 10`, range
   );
 
+  // Each visitor once per day, under what their first page that day said.
+  // A null key is a visit from before this was recorded, or a lookup that found nothing.
+  const by = (column) => getAll(
+    `WITH first AS (
+       SELECT DISTINCT ON (visitor, day) visitor, day, ${column} AS key
+         FROM site_events WHERE kind = 'pageview' AND day BETWEEN $1 AND $2
+        ORDER BY visitor, day, at
+     )
+     SELECT f.key, COUNT(*)::int AS visitors,
+            COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM site_events e WHERE e.visitor = f.visitor AND e.day = f.day
+                                           AND e.kind IN ('book_click', 'search_dates', 'select_dates')))::int AS book_clicks
+       FROM first f GROUP BY f.key ORDER BY visitors DESC, f.key NULLS LAST LIMIT 12`, range
+  );
+  const [devices, languages, visitorCountries] = [await by('device'), await by('lang'), await by('country')];
+
   const booked = new Map(bookings.map((b) => [b.source, b]));
   const bookingCount = bookings.reduce((s, b) => s + b.n, 0);
   return {
@@ -195,7 +254,10 @@ async function report({ from, to }) {
     unmatched_bookings: booked.has('Unknown') ? booked.get('Unknown').n : 0,
     pages,
     campaigns,
+    devices,
+    languages,
+    countries: visitorCountries,
   };
 }
 
-module.exports = { record, report, sourceOf, classify, visitorId, isBot, KINDS };
+module.exports = { record, report, sourceOf, classify, visitorId, isBot, deviceOf, languageOf, countryOf, KINDS };
