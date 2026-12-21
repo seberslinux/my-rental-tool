@@ -254,6 +254,7 @@ router.get('/:slug', async (req, res) => {
           '<div class="row" style="border:0"><span>Total</span><b>' + rand(quote.total) + '</b></div>'
         : '<div class="row" style="border:0"><span>' + stay + '</span><b>' + rand(quote.total) + '</b></div>') +
         (quote.code_error ? '<div class="muted small">' + quote.code_error + '</div>' : '') +
+        (quote.long_stay ? '<div class="muted small">Includes ' + quote.long_stay.percent + '% off the nightly rate for staying ' + quote.long_stay.from_nights + ' nights or more.</div>' : '') +
         (quote.airbnb_total > quote.total ? '<div class="saving">You save <b>' + rand(quote.airbnb_total - quote.total) + '</b> by booking direct <span class="muted">· ' + rand(quote.airbnb_total) + ' for the same stay on Airbnb</span></div>' : '') +
         (d ? '<div class="plans">' +
           '<label class="plan" data-plan="deposit"><input type="radio" name="plan" value="deposit"><span>Pay ' + rand(d.amount) + ' now<small>and ' + rand(d.balance) + ' by ' + longDay(d.due) + '</small></span></label>' +

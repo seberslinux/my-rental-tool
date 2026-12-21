@@ -21,7 +21,7 @@ interface Quote {
   available: boolean; taken: string[]; unpriced: string[]; min_stay: number | null; below_min_stay: boolean;
 }
 interface Account { property_id: number; name: string; connected: boolean; mode: 'test' | 'live' | null; account_name: string | null; }
-interface Website { property_id: number; enabled: boolean; slug: string; terms: string; paystack: boolean; }
+interface Website { property_id: number; enabled: boolean; slug: string; terms: string; weekly_discount: number; monthly_discount: number; paystack: boolean; }
 interface Link {
   id: number; token: string; property_id: number; property_name?: string;
   check_in: string; check_out: string; adults: number; children: number;
@@ -126,6 +126,8 @@ function WebsiteRow({ w, name, onSaved }: { w: Website; name: string; onSaved: (
   const [enabled, setEnabled] = useState(w.enabled);
   const [slug, setSlug] = useState(w.slug);
   const [terms, setTerms] = useState(w.terms);
+  const [weekly, setWeekly] = useState(String(w.weekly_discount ?? 0));
+  const [monthly, setMonthly] = useState(String(w.monthly_discount ?? 0));
   const [note, setNote] = useState('');
   const [copied, setCopied] = useState('');
   const url = `${guestBase}/book/${w.slug}`;
@@ -133,7 +135,7 @@ function WebsiteRow({ w, name, onSaved }: { w: Website; name: string; onSaved: (
   const save = async () => {
     setNote('');
     const res = await fetch(`/api/payment-links/website/${w.property_id}`, {
-      method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled, slug, terms }),
+      method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled, slug, terms, weekly_discount: Number(weekly), monthly_discount: Number(monthly) }),
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) { setNote(json.error || 'Could not save.'); return; }
@@ -166,6 +168,13 @@ function WebsiteRow({ w, name, onSaved }: { w: Website; name: string; onSaved: (
           <div>
             <label className={LABEL}>Booking terms the guest accepts before paying (cancellation, house rules)</label>
             <textarea className={`${INPUT} h-[120px] py-2`} value={terms} onChange={(e) => setTerms(e.target.value)} aria-label={`${name} booking terms`} />
+          </div>
+          <div>
+            <label className={LABEL}>Long-stay discounts off the nightly rate, as your Airbnb listing gives them (0 for none)</label>
+            <div className="flex gap-3 items-center text-[14px] text-[#717171] flex-wrap">
+              <span className="flex items-center gap-1">7 nights or more <input className={`${INPUT} w-[70px]`} type="number" min={0} max={60} value={weekly} onChange={(e) => setWeekly(e.target.value)} aria-label={`${name} weekly discount percent`} /> %</span>
+              <span className="flex items-center gap-1">28 nights or more <input className={`${INPUT} w-[70px]`} type="number" min={0} max={60} value={monthly} onChange={(e) => setMonthly(e.target.value)} aria-label={`${name} monthly discount percent`} /> %</span>
+            </div>
           </div>
           <div className="flex gap-3 items-center">
             <button onClick={save} className="px-4 h-[36px] rounded-[8px] bg-[#222222] text-white text-[14px] font-semibold">Save</button>
