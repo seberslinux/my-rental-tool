@@ -10,8 +10,8 @@ My Rental Tool brings together everything you need to run your rental business i
 - **Revenue Analytics** — Track gross and net revenue per property, per platform, with commission, bank charges, and VAT broken down
 - **Cleaner Management** — Assign cleaners to properties, manage availability schedules, and auto-assign cleaning jobs based on checkouts
 - **Cleaner Portal** — Cleaners get their own PIN-based login to see their upcoming jobs
-- **Dynamic Pricing** — Automated pricing engine that adjusts rates based on demand
-- **Guest Messaging** — Automated check-in instructions and checkout reminders via WhatsApp
+- **Pricing** — Rate plans and strategies you preview before they reach Smoobu, plus optional automatic pricing against the market, chosen per property
+- **Guest Messaging** — Read and answer guest conversations, with drafted replies and summaries; balance reminders for deposit bookings
 - **Maintenance Tracking** — Log and track maintenance issues per property
 - **Inventory Management** — Track supplies and consumables across properties
 - **Multi-User Access** — Role-based access (admin, property manager, cleaner) so each user only sees what's relevant to them
@@ -53,10 +53,23 @@ The app runs scheduled tasks in the background:
 | Time (SAST) | Task |
 |---|---|
 | 05:00 | Auto-assign cleaners for upcoming checkouts |
-| 06:00 | Dynamic pricing engine runs |
-| 07:00 | Checkout reminders sent to guests |
-| 10:00 | Check-in instructions sent to tomorrow's guests |
-| Every 30 min | Cleaning job reminders (2 hours before start) |
+| 06:00 | Channel health check: are the listings still priced and on sale (only red findings are sent) |
+| 06:00 Mondays | Refresh the listings' reviews |
+| 07:15 | Snapshot competitor listings (each one weekly) |
+| 07:30 | Re-measure competitor cleaning fees (each one weekly) |
+| 08:00 | Advance notice of cleaning jobs, 1 and 7 days ahead |
+| 08:00, 15:00, 22:00 | Check competitors on Airbnb for new bookings |
+| 09:00 | Chase cleaning requests nobody has answered |
+| 09:00 | Balance reminders to guests who booked with a deposit |
+| 09:30 Mondays | Last week's competitor sales, one summary per property |
+| 10:30 | Automatic pricing, only for properties with a mode chosen |
+| Every 15 min | Cleaning job reminders (1 hour before start) |
+
+The schedules live in `src/cron/jobs.js` and are written in UTC (SAST − 2).
+
+The older pricing engine and the scheduled check-in and checkout messages
+do not run; `src/cron/jobs.js` records why. Guests get those messages from
+Smoobu's own templates.
 
 ## Comparing prices
 
