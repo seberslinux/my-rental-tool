@@ -207,6 +207,10 @@ router.get('/:slug', async (req, res) => {
       : 'The full amount is paid now and your booking is confirmed straight away.');
   }
   function freeBetween(a, b) { for (var d = a; d < b; d = add(d, 1)) if (!open[d]) return false; return true; }
+  // A check-in is only offered when the shortest stay from it is free:
+  // a lone open night under a two-night minimum is a dead end, not a date.
+  function canStart(d) { return !!open[d] && freeBetween(d, add(d, Math.max(1, minStay[d] || 1))); }
+  function canEnd(d) { return d > inDate && freeBetween(inDate, d) && (Date.parse(d) - Date.parse(inDate)) / 864e5 >= (minStay[inDate] || 1); }
   function draw() {
     var y = view.getUTCFullYear(), m = view.getUTCMonth();
     $('month').textContent = view.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -215,9 +219,11 @@ router.get('/:slug', async (req, res) => {
     for (var i = 0; i < lead; i++) html += '<span class="d empty"></span>';
     for (var n = 1; n <= days; n++) {
       var d = iso(new Date(Date.UTC(y, m, n)));
-      // A day can be a check-out when the night before it is free.
-      // Before the check-in, a free day starts again from there.
-      var can = inDate && !outDate ? ((d > inDate && freeBetween(inDate, d)) || (d < inDate && !!open[d])) : !!open[d];
+      // With a check-in chosen: a day can be the check-out when every
+      // night up to it is free and the stay is long enough. The check-in
+      // itself stays live (a second click clears it), and so does any
+      // other day a stay could start on, so no choice is a dead end.
+      var can = inDate && !outDate ? (d === inDate || canEnd(d) || canStart(d)) : canStart(d);
       var cls = 'd' + (can ? '' : ' off') + ((d === inDate || d === outDate) ? ' edge' : (inDate && outDate && d > inDate && d < outDate ? ' in' : ''));
       html += '<button type="button" class="' + cls + '" data-d="' + d + '"' + (can ? '' : ' disabled') + '>' + n + '</button>';
     }
@@ -226,9 +232,10 @@ router.get('/:slug', async (req, res) => {
     $('next').disabled = iso(new Date(Date.UTC(y, m + 1, 1))) > last;
   }
   function pick(d) {
-    if (!inDate || outDate || d <= inDate) { inDate = d; outDate = null; quote = null; $('price').className = 'price hide'; $('form').className = 'hide';
-      $('hint').textContent = 'Now choose your check-out date' + (minStay[d] ? ' (at least ' + minStay[d] + ' nights from this date).' : '.'); }
-    else { outDate = d; $('hint').textContent = nice(inDate) + ' to ' + nice(outDate); price(); }
+    if (inDate && !outDate && d === inDate) { inDate = null; $('hint').textContent = 'Choose your check-in date.'; }
+    else if (inDate && !outDate && canEnd(d)) { outDate = d; $('hint').textContent = nice(inDate) + ' to ' + nice(outDate); price(); }
+    else { inDate = d; outDate = null; quote = null; $('price').className = 'price hide'; $('form').className = 'hide';
+      $('hint').textContent = 'Now choose your check-out date' + (minStay[d] > 1 ? ' (at least ' + minStay[d] + ' nights from ' + nice(d) + ').' : '.'); }
     draw();
   }
   function price() {
@@ -292,7 +299,7 @@ router.get('/:slug', async (req, res) => {
   };
   fetch('/book/' + slug + '/availability').then(function (r) { return r.json(); }).then(function (a) {
     (a.open || []).forEach(function (d) { open[d] = true; }); minStay = a.min_stay || {}; first = a.from; last = a.to;
-    var start = a.open && a.open[0] ? a.open[0] : a.from;
+    var start = (a.open || []).filter(canStart)[0] || a.from;
     // Dates from the website's bar: chosen as if the guest had clicked them,
     // when the stay is free and long enough. Otherwise the calendar opens as usual.
     if (preset && open[preset.in] && freeBetween(preset.in, preset.out) && !(minStay[preset.in] > (Date.parse(preset.out) - Date.parse(preset.in)) / 864e5)) {

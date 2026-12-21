@@ -76,3 +76,27 @@ test('a stay starting today is kept for the calendar to judge', async () => {
   const html = (await request(app).get(`/book/the-loft?check_in=${todayISO()}&check_out=${inDays(2)}`).expect(200)).text;
   assert.deepEqual(presetIn(html), { in: todayISO(), out: inDays(2) });
 });
+
+test('a lone open night under the minimum stay is not offered as a check-in', async () => {
+  const p = await liveLoft();
+  const { text } = await request(app).get(`/book/the-loft`).expect(200);
+  // The calendar's rules live in the page's own script: lift them out and run them.
+  const line = (name) => {
+    const m = text.match(new RegExp(`^\\s*(?:var ${name} = |function ${name}\\().*$`, 'm'));
+    assert.ok(m, `the page defines ${name}`);
+    return m[0];
+  };
+  const rules = new Function('open', 'minStay', 'inDate',
+    `${['iso', 'add', 'freeBetween', 'canStart', 'canEnd'].map(line).join('\n')}\nreturn { canStart: canStart, canEnd: canEnd };`);
+  const open = {}, minStay = {};
+  for (const d of ['2027-03-10', '2027-03-14', '2027-03-15', '2027-03-20', '2027-03-21', '2027-03-22']) { open[d] = true; minStay[d] = 2; }
+
+  const { canStart, canEnd } = rules(open, minStay, '2027-03-14');
+  assert.equal(canStart('2027-03-10'), false, 'one open night, two-night minimum: a dead end');
+  assert.equal(canStart('2027-03-14'), true);
+  assert.equal(canStart('2027-03-15'), false, 'the last night of a pair cannot start a stay');
+  assert.equal(canStart('2027-03-22'), false);
+  assert.equal(canEnd('2027-03-15'), false, 'one night is under the minimum');
+  assert.equal(canEnd('2027-03-16'), true);
+  assert.equal(canEnd('2027-03-21'), false, 'not across nights that are taken');
+});
