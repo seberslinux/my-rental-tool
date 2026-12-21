@@ -87,7 +87,12 @@ const shortDate = (ymdStr) =>
 function summarise({ board, needs, money, balances, propertyName, day, soonDays }) {
   const today = board.filter((b) => b.date === day).map((b) => {
     if (b.kind === 'in') return `${b.guest} arrives at ${b.property} from ${b.time}`;
-    const who = b.cleaner ? `${b.cleaner.name} cleaning` : 'nobody cleaning yet';
+    // The same four states "Coming up" words. "Svisi cleaning" sat over
+    // a list saying Svisi had not answered: assigned is not accepted.
+    const state = { pending: 'not answered yet', completed: 'has cleaned', in_progress: 'is cleaning now' };
+    const who = !b.cleaner ? 'nobody cleaning yet'
+      : state[b.cleaner.status] ? `${b.cleaner.name} ${state[b.cleaner.status]}`
+        : `${b.cleaner.name} cleaning`;
     return b.when === 'already left'
       ? `${b.guest} has left ${b.property} · ${who}`
       : `${b.guest} leaves ${b.property} by ${b.time} · ${who}`;

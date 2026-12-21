@@ -581,3 +581,14 @@ test('what is more than a week out is marked later, not counted as this week', (
   assert.ok(later.length > 0 && later.every((n) => n.sortAt > 7));
   assert.deepEqual(out.summary.todo, { soon: soon.length, later: later.length, first: soon[0].title });
 });
+
+test('the Today line does not call an unanswered job cover', () => {
+  const line = (status) => buildToday({
+    properties: props, today: TODAY,
+    stays: [stay({ smoobu_id: 61, guest_name: 'Ann', check_in: '2026-08-08', check_out: TODAY })],
+    jobs: [job({ id: 1, cleaning_date: TODAY, cleaner_id: 5, cleaner_name: 'Svisi', status })],
+  }).summary.today[0];
+  assert.match(line('pending'), /Svisi not answered yet$/);
+  assert.match(line('confirmed'), /Svisi cleaning$/);
+  assert.match(line('completed'), /Svisi has cleaned$/);
+});
