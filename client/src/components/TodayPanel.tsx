@@ -162,6 +162,15 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
   const [summary, setSummary] = useState<Summary | null>(null);
   const [peers, setPeers] = useState<PeerSummaryRow[]>([]);
   const [showLater, setShowLater] = useState(false);
+  // Folded to one line unless somebody opened it; the choice is kept on
+  // this device, because whoever wants the detail wants it every morning.
+  const [openSummary, setOpenSummary] = useState(() => {
+    try { return localStorage.getItem('home.summary') === 'open'; } catch { return false; }
+  });
+  const toggleSummary = () => setOpenSummary((v) => {
+    try { localStorage.setItem('home.summary', v ? 'closed' : 'open'); } catch { /* private mode */ }
+    return !v;
+  });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [failed, setFailed] = useState(false);
@@ -307,6 +316,20 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
              cost money. Everything in it is spelled out further down. */}
       {!failed && summary &&
       <div className="mb-6 bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] px-4 py-1">
+          <button onClick={toggleSummary} aria-expanded={openSummary}
+        className="w-full flex items-center gap-2 py-2.5 text-left">
+            <span className="text-[12px] font-semibold uppercase tracking-[0.5px] text-[#B0B0B0] shrink-0">In short</span>
+            <span className="flex-1 min-w-0 text-[14px] text-[#222222] truncate">
+              <span className={soon.length ? 'text-[#D93900] font-medium' : ''}>{soon.length} to do</span>
+              {' · '}
+              <span className={risks.some((r) => r.tone === 'red') ? 'text-[#C13515] font-medium' : risks.length ? 'text-[#B45309] font-medium' : ''}>
+                {risks.length === 0 ? 'no risks' : `${risks.length} risk${risks.length === 1 ? '' : 's'}`}
+              </span>
+              {summary.today.length > 0 && <> · {summary.today.length} today</>}
+            </span>
+            <ChevronDown className={`w-4 h-4 text-[#B0B0B0] shrink-0 ${openSummary ? 'rotate-180' : ''}`} />
+          </button>
+          {openSummary && <>
           {[
         {
           label: 'Today',
@@ -322,8 +345,8 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
           `${soon.length} thing${soon.length === 1 ? '' : 's'} this week${soon[0] ? `, first: ${soon[0].title}` : ''}${later.length ? ` · ${later.length} for later` : ''}.`],
           tone: soon.length ? 'text-[#D93900]' : 'text-[#0F6E56]'
         }].
-        map((row, idx) =>
-        <div key={row.label} className={`flex gap-3 py-2.5 ${idx > 0 ? 'border-t border-[#F0F0F0]' : ''}`}>
+        map((row) =>
+        <div key={row.label} className="flex gap-3 py-2.5 border-t border-[#F0F0F0]">
               <span className={`w-[52px] shrink-0 text-[12px] font-semibold uppercase tracking-[0.5px] pt-[3px] ${row.tone || 'text-[#B0B0B0]'}`}>{row.label}</span>
               <div className="flex-1 min-w-0">
                 {row.lines.map((l) =>
@@ -349,6 +372,7 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
             )}
             </div>
           </div>
+          </>}
         </div>
       }
 
