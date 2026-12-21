@@ -117,14 +117,16 @@ function checkDates(checkIn, checkOut) {
  * stands in the way: nights already taken, or a stay shorter than Smoobu's
  * minimum (a warning only — a direct deal may allow it).
  */
-async function quote({ propertyId, checkIn, checkOut, discountPercent = DEFAULT_DISCOUNT }) {
+async function quote({ propertyId, checkIn, checkOut, discountPercent = DEFAULT_DISCOUNT, withCleaning = true }) {
   const nights = checkDates(checkIn, checkOut);
   const p = await propertyFor(propertyId);
   const days = await nightsInSmoobu(p, checkIn, checkOut);
   const taken = days.filter((d) => !d.available).map((d) => d.date);
   const unpriced = days.filter((d) => d.available && !d.price).map((d) => d.date);
   const rates = days.reduce((a, d) => a + d.price, 0);
-  const cleaning = await ownCleaning(p.id);
+  // An extension is the same guests staying on: nobody cleans between,
+  // so there is no second cleaning fee (withCleaning false).
+  const cleaning = withCleaning ? await ownCleaning(p.id) : 0;
   // What the stay costs an Airbnb guest, from the one comparable-price
   // module: each night's rate with the markup (rounded up, as Airbnb
   // does), plus our cleaning fee.
@@ -153,7 +155,7 @@ async function quote({ propertyId, checkIn, checkOut, discountPercent = DEFAULT_
 
 const PUBLIC_FIELDS = `id, token, property_id, to_char(check_in, 'YYYY-MM-DD') AS check_in, to_char(check_out, 'YYYY-MM-DD') AS check_out,
   adults, children, first_name, last_name, email, phone, amount_cents, airbnb_cents, currency, note, status,
-  expires_at, paystack_reference, paid_at, smoobu_reservation_id, error, created_at, source,
+  expires_at, paystack_reference, paid_at, smoobu_reservation_id, error, created_at, source, extends_smoobu_id,
   plan, deposit_cents, to_char(balance_due, 'YYYY-MM-DD') AS balance_due, balance_reference, balance_paid_at, balance_reminded,
   discount_cents, (SELECT dc.code FROM discount_codes dc WHERE dc.id = discount_code_id) AS discount_code`;
 
@@ -171,8 +173,8 @@ function shape(row) {
   };
 }
 
-async function createLink({ propertyId, checkIn, checkOut, adults = 2, children = 0, firstName, lastName = '', email, phone = null, amount, note = null, hours = DEFAULT_HOURS, createdBy = null, source = 'owner', plan = 'full', discountCodeId = null, discountCents = null, heardFrom = null, visitSource = null }) {
-  const q = await quote({ propertyId, checkIn, checkOut });
+async function createLink({ propertyId, checkIn, checkOut, adults = 2, children = 0, firstName, lastName = '', email, phone = null, amount, note = null, hours = DEFAULT_HOURS, createdBy = null, source = 'owner', plan = 'full', discountCodeId = null, discountCents = null, heardFrom = null, visitSource = null, extendsSmoobuId = null }) {
+  const q = await quote({ propertyId, checkIn, checkOut, withCleaning: !extendsSmoobuId });
   if (!q.available) throw fail(q.taken.length ? `Not available: ${q.taken.join(', ')}` : `No price in Smoobu for ${q.unpriced.join(', ')}`, 409);
   if (!firstName || !String(firstName).trim()) throw fail('The guest\'s first name is needed');
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email || '')) throw fail('A valid email is needed: Paystack sends the receipt there');
@@ -188,14 +190,14 @@ async function createLink({ propertyId, checkIn, checkOut, adults = 2, children 
   const row = await getOne(
     `INSERT INTO payment_links (token, property_id, check_in, check_out, adults, children, first_name, last_name, email, phone,
                                 amount_cents, airbnb_cents, currency, note, expires_at, created_by, source, plan, deposit_cents, balance_due,
-                                discount_code_id, discount_cents, heard_from, visit_source)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW() + make_interval(hours => $15), $16, $17, $18, $19, $20, $21, $22, $23, $24)
+                                discount_code_id, discount_cents, heard_from, visit_source, extends_smoobu_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW() + make_interval(hours => $15), $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
      RETURNING ${PUBLIC_FIELDS}`,
     [token, propertyId, checkIn, checkOut, a, c, String(firstName).trim(), String(lastName || '').trim(), String(email).trim(),
       phone ? String(phone).trim() : null, Math.round(total * 100), Math.round(q.airbnb_total * 100), q.currency,
       note ? String(note).slice(0, 500) : null, h, createdBy, source === 'website' ? 'website' : 'owner',
       plan, terms ? Math.round(terms.deposit * 100) : null, terms ? terms.due : null,
-      discountCodeId, discountCodeId && discountCents ? Math.round(discountCents) : null, heardFrom || null, visitSource ? String(visitSource).slice(0, 60) : null]
+      discountCodeId, discountCodeId && discountCents ? Math.round(discountCents) : null, heardFrom || null, visitSource ? String(visitSource).slice(0, 60) : null, extendsSmoobuId || null]
   );
   return { ...shape(row), quote: q };
 }
@@ -307,10 +309,17 @@ async function book(l, notify) {
       apartmentId: p.smoobu_id, channelId, arrivalDate: l.check_in, departureDate: l.check_out,
       firstName: l.first_name, lastName: l.last_name, email: l.email, phone: l.phone || undefined,
       adults: l.adults, children: l.children, price: l.amount, prepayment: deposit ? l.deposit : null,
-      notice: `${l.source === 'website' ? 'Booked on the website. ' : ''}${l.discount_code ? `Returning-guest code ${l.discount_code}: ${rand(l.code_discount, l.currency)} off. ` : ''}${paidLine}${l.note ? ` ${l.note}` : ''}`,
+      notice: `${l.extends_smoobu_id ? `Extension of booking ${l.extends_smoobu_id}. ` : ''}${l.source === 'website' ? 'Booked on the website. ' : ''}${l.discount_code ? `Returning-guest code ${l.discount_code}: ${rand(l.code_discount, l.currency)} off. ` : ''}${paidLine}${l.note ? ` ${l.note}` : ''}`,
     }, apiKey);
     const id = res && (res.id || (res.reservation && res.reservation.id));
     await run(`UPDATE payment_links SET status = 'booked', smoobu_reservation_id = $2, error = NULL, updated_at = NOW() WHERE id = $1`, [l.id, id || null]);
+    // Paid-for extra nights: join them to the stay they extend, so the
+    // clean moves to the new last day. Required here, not at the top:
+    // stay-extensions builds on this module.
+    if (l.extends_smoobu_id && id) {
+      await require('./stay-extensions').afterBooked({ parentSmoobuId: Number(l.extends_smoobu_id), extensionSmoobuId: Number(id), checkOut: l.check_out })
+        .catch((e) => console.error('extension link:', e.message));
+    }
     await tell(notify, l, 'direct_booking_paid', `Direct booking paid: ${p.name}`, deposit
       ? `${l.first_name} paid a ${rand(l.deposit, l.currency)} deposit for ${l.check_in} to ${l.check_out}. Booked in Smoobu; the balance of ${rand(l.balance, l.currency)} is due by ${l.balance_due}.`
       : `${l.first_name} paid ${money(l)} for ${l.check_in} to ${l.check_out}. Booked in Smoobu.`);

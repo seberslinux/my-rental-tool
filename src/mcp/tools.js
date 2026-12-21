@@ -9,6 +9,7 @@ const { asUser } = require('./internal');
 const comparable = require('../pricing/comparable');
 const { registerPricing } = require('./pricing-tools');
 const { registerOperations } = require('./operations-tools');
+const { registerBookings } = require('./booking-tools');
 
 // One sentence every price tool carries, so an agent compares like with like.
 const DEFINITION = 'Prices are comparable_gross_nightly: what a guest pays on Airbnb per night, cleaning included and spread over the stay (2 nights unless stated), excluding Airbnb\'s guest service fee; compare only comparable_gross_nightly with comparable_gross_nightly, and read each figure\'s basis.';
@@ -79,7 +80,7 @@ function register(server, { app, userOf }) {
 
   tool('list_bookings', {
     title: 'Bookings',
-    description: 'Bookings that overlap a date range: property, dates, nights, channel, guests, gross and net payout, when it was booked and the lead time in days, and comparable_gross_nightly (gross ÷ nights, cleaning included; price_unknown where Smoobu has no price). Cancelled bookings and owner blocks are marked by status/channel. Guest contact details are left out.',
+    description: 'Bookings that overlap a date range: property, dates, nights, channel, guests, gross and net payout, when it was booked and the lead time in days, and comparable_gross_nightly (gross ÷ nights, cleaning included; price_unknown where Smoobu has no price). Cancelled bookings and owner blocks are marked by status/channel. booking_id is the Smoobu id the booking tools (quote_extension, extend_stay, update_booking, cancel_booking) and the conversation tools take. Guest contact details are left out.',
     inputSchema: {
       from: day.optional().describe('Default 30 days ago'),
       to: day.optional().describe('Default a year ahead'),
@@ -94,7 +95,7 @@ function register(server, { app, userOf }) {
       .filter((b) => !property_id || b.property_id === property_id)
       .filter((b) => include_cancelled || b.status !== 'cancelled')
       .map((b) => ({
-        id: b.id, property_id: b.property_id, check_in: String(b.check_in).slice(0, 10), check_out: String(b.check_out).slice(0, 10),
+        id: b.id, booking_id: Number(b.smoobu_id), property_id: b.property_id, check_in: String(b.check_in).slice(0, 10), check_out: String(b.check_out).slice(0, 10),
         nights: b.length_of_stay, channel: b.platform, status: b.status, guest: String(b.guest_name || '').split(' ')[0] || null,
         adults: b.num_guests, children: b.children, gross: b.converted_total_price ?? b.total_price, net: b.net_payout,
         booked_on: b.created_at ? String(b.created_at).slice(0, 10) : null, lead_days: b.lead_time_days, country: b.guest_country || null,
@@ -276,6 +277,7 @@ function register(server, { app, userOf }) {
 
   registerPricing({ tool, call, ok, day, read });
   registerOperations({ tool, call, ok, qs, read });
+  registerBookings({ tool, call, ok, day, read });
 }
 
 module.exports = { register };

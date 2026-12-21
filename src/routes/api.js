@@ -384,8 +384,10 @@ router.get('/dashboard/today', scopeProperties, async (req, res) => {
   const healthResults = healthRows.map((r) => (typeof r.report === 'string' ? JSON.parse(r.report) : r.report));
   const dismissed = new Map(dismissedRows.map((r) => [r.key, r.severity]));
 
+  // An extended stay is two bookings in Smoobu and one stay on Home: no
+  // departure and arrival in the middle of it, and no clean asked for.
   res.json(buildToday({
-    properties, stays, jobs, issues, blocks, supplies, isFree, today, now, holidays,
+    properties, stays: await require('../services/stay-links').joined(stays), jobs, issues, blocks, supplies, isFree, today, now, holidays,
     healthResults, dismissed,
   }));
 });
@@ -778,7 +780,10 @@ router.get('/dashboard/stats', scopeProperties, async (req, res) => {
     checkoutParams.push(...req.accessiblePropertyIds);
   }
   checkoutQuery += ' ORDER BY b.check_out ASC';
-  const upcomingCheckouts = await getAll(checkoutQuery, checkoutParams);
+  // Minus the bookings whose guests stay on under an extension.
+  const leaving = await getAll(checkoutQuery, checkoutParams);
+  const { staysOn } = await require('../services/stay-links').seams(leaving.map((b) => b.smoobu_id));
+  const upcomingCheckouts = leaving.filter((b) => !staysOn.has(Number(b.smoobu_id)));
 
   // Occupancy rate per property (next 30 days) and 1-3 night gap detection.
   // Single scoped query for all bookings from today onwards; JS derivations

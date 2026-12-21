@@ -1299,6 +1299,21 @@ async function runMigrations() {
   await pool.query(`CREATE INDEX IF NOT EXISTS site_events_visitor ON site_events (visitor, day)`);
   await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS visit_source TEXT`);
 
+  // A stay that was extended (src/services/stay-extensions.js). Smoobu
+  // cannot move a booking's dates, so the extra nights are a booking of
+  // their own; this is what says the two are one stay.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS booking_extensions (
+      extension_smoobu_id BIGINT PRIMARY KEY,
+      parent_smoobu_id BIGINT NOT NULL,
+      created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS booking_extensions_parent ON booking_extensions (parent_smoobu_id)`);
+  // A payment link that pays for an extension carries the stay it extends.
+  await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS extends_smoobu_id BIGINT`);
+
   console.log('Database migrations complete.');
 }
 

@@ -346,7 +346,10 @@ export function App() {
     loadCleaningDays(...cleaningRange()).then(() => setCleaningVersion((v) => v + 1));
   }, [isLoggedIn, userRole, dashboardVersion]);
 
-  // Filter bookings based on channel — use dataLoaded as dep to re-compute after fetch
+  // Filter bookings based on channel — use dataLoaded as dep to re-compute after fetch.
+  // cleaningVersion is bumped after every later reload (a rate saved, a
+  // stay extended or cancelled); without it a new booking only showed
+  // on the grid after a page refresh.
   const filteredBookings = useMemo(() => {
     if (!dataLoaded) return [];
     let filtered = bookings;
@@ -354,7 +357,7 @@ export function App() {
       filtered = filtered.filter((b) => b.type === channelFilter);
     }
     return filtered;
-  }, [channelFilter, dataLoaded]);
+  }, [channelFilter, dataLoaded, cleaningVersion]);
   // For single mode, filter by property as well
   const singleModeBookings = useMemo(() => {
     return filteredBookings.filter((b) => b.propId === propertyId);
@@ -768,6 +771,14 @@ export function App() {
       <BookingDetailSheet
         booking={selectedBooking}
         onClose={() => setSelectedBooking(null)}
+        // A longer stay or a cancellation changes the calendar, Home and
+        // the cleaning picture. Re-read them under the sheet, which stays
+        // open to say what happened.
+        onBookingChanged={async () => {
+          await Promise.all([loadCalendarData(), loadCleaningDays(...cleaningRange())]);
+          setCleaningVersion((v) => v + 1);
+          setDashboardVersion((v) => v + 1);
+        }}
         onMessageGuest={(smoobuId) => {
           setSelectedBooking(null);
           setOpenMessageId(smoobuId);

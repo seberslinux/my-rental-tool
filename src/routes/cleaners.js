@@ -190,7 +190,13 @@ router.get('/calendar', async (req, res) => {
       WHERE b.check_out >= $1 AND b.check_out <= $2 AND b.status = 'confirmed'`,
     [from, to]
   );
-  const checkouts = checkoutRows.filter((b) => inScope(b) && !isBlockedPlatform(b.platform));
+  // A stay that was extended is two bookings with nobody leaving or
+  // arriving where they meet (stay-links): that day is neither a
+  // checkout to cover nor an arrival to be ready for.
+  const seams = await require('../services/stay-links').seams(checkoutRows.map((b) => b.smoobu_id));
+  const checkouts = checkoutRows.filter(
+    (b) => inScope(b) && !isBlockedPlatform(b.platform) && !seams.staysOn.has(Number(b.smoobu_id))
+  );
 
   // Arrivals too, because "before check-in" is only a thing you can ask
   // for on a day somebody actually arrives. Offering it on a day with no
@@ -283,7 +289,10 @@ router.get('/calendar', async (req, res) => {
     });
   });
 
-  checkinRows.filter((b) => inScope(b) && !isBlockedPlatform(b.platform)).forEach((b) => {
+  const arrivalSeams = await require('../services/stay-links').seams(checkinRows.map((b) => b.smoobu_id));
+  checkinRows.filter(
+    (b) => inScope(b) && !isBlockedPlatform(b.platform) && !arrivalSeams.carriesOn.has(Number(b.smoobu_id))
+  ).forEach((b) => {
     dayOf(ymd(b.check_in)).checkins.push({
       booking_id: b.smoobu_id, property_id: b.property_id, property_name: b.property_name,
     });

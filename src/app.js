@@ -115,6 +115,8 @@ function buildApp({
   app.use('/api', restrictCleanerSessions);
 
   app.use('/api', require('./routes/api'));
+  // After routes/api, which reads bookings; this one changes them.
+  app.use('/api/bookings', require('./routes/bookings'));
   app.use('/api/push', require('./routes/push'));
   app.use('/api/properties', require('./routes/properties'));
   app.use('/api/cleaners', require('./routes/cleaners'));
