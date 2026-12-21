@@ -1,0 +1,81 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { getApp, getAgent, resetDb, closePool } = require('../helpers/harness');
+const { seedUser, seedProperty, seedBooking, loginAs } = require('../helpers/seed');
+const { pool } = require('../../src/db/database');
+const ai = require('../../src/services/ai-assist');
+const { inDays } = require('../helpers/dates');
+
+/**
+ * Claude's advice on earning more. A fake stands in for Claude, so
+ * nothing here calls the real API.
+ */
+
+let calls;
+const says = (text) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] });
+const ADVICE = '## In short\nFebruary is empty.\n\n## Do now\n- The loft, February: try R2,400.';
+
+test.before(() => getApp());
+test.beforeEach(async () => {
+  await resetDb();
+  calls = [];
+  ai.setClientForTests({ beta: { messages: { create: async (params, options) => { calls.push({ params, options }); return says(ADVICE); } } } });
+});
+test.after(async () => { ai.setClientForTests(null); await closePool(); });
+
+async function setup() {
+  const user = await seedUser({ role: 'property_manager', name: 'Test Host' });
+  const loft = await seedProperty({ owner: user, name: 'The loft' });
+  await seedBooking({ property: loft, guest_name: 'Sam Guestson', check_in: inDays(5), check_out: inDays(8), platform: 'Airbnb' });
+  const other = await seedUser({ role: 'property_manager', name: 'Somebody Else', email: 'else@example.com' });
+  const theirs = await seedProperty({ owner: other, name: 'Not Yours Villa' });
+  const agent = await getAgent();
+  await loginAs(agent, user);
+  return { agent, loft, theirs };
+}
+
+test('nothing is asked until somebody presses the button', async () => {
+  const { agent } = await setup();
+  const { body } = await agent.get('/api/revenue-advice').expect(200);
+  assert.deepEqual(body, { available: true, advice: null });
+  assert.equal(calls.length, 0);
+});
+
+test('asking sends figures for your own properties only, and keeps the answer', async () => {
+  const { agent } = await setup();
+  const { body } = await agent.post('/api/revenue-advice').send({ question: 'Should I lower February?' }).expect(200);
+  assert.equal(body.advice.text, ADVICE);
+  assert.equal(body.advice.question, 'Should I lower February?');
+
+  assert.equal(calls.length, 1);
+  const { params, options } = calls[0];
+  const prompt = params.messages[0].content;
+  assert.match(prompt, /"name": "The loft"/);
+  assert.doesNotMatch(prompt, /Not Yours Villa/, "another owner's property is not in the figures");
+  assert.doesNotMatch(prompt, /Sam|Guestson/, 'no guest names');
+  assert.match(prompt, /<owner_question>\nShould I lower February\?\n<\/owner_question>/);
+  assert.match(params.system, /Use only those figures/);
+  assert.equal(params.output_config.effort, 'high');
+  assert.ok(options && options.timeout > 60000, 'allowed longer than a guest reply');
+
+  const again = await agent.get('/api/revenue-advice').expect(200);
+  assert.equal(again.body.advice.text, ADVICE, 'the last answer is kept');
+  assert.equal(calls.length, 1, 'and reading it does not ask again');
+  const { rows } = await pool.query('SELECT facts FROM revenue_advice');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].facts.properties.length, 1, 'with the figures Claude was shown');
+});
+
+test('without an API key the page says so and nothing breaks', async () => {
+  const { agent } = await setup();
+  ai.setClientForTests(null);
+  const saved = process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  try {
+    const { body } = await agent.get('/api/revenue-advice').expect(200);
+    assert.equal(body.available, false);
+    await agent.post('/api/revenue-advice').send({}).expect(503);
+  } finally {
+    if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved;
+  }
+});

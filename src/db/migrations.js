@@ -1318,6 +1318,18 @@ async function runMigrations() {
   // A payment link that pays for an extension carries the stay it extends.
   await pool.query(`ALTER TABLE payment_links ADD COLUMN IF NOT EXISTS extends_smoobu_id BIGINT`);
 
+  // What Claude last said about earning more (src/services/revenue-advice.js),
+  // one answer per set of properties, with the figures it was shown.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS revenue_advice (
+      scope TEXT PRIMARY KEY,
+      advice TEXT NOT NULL,
+      question TEXT,
+      facts JSONB,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
   console.log('Database migrations complete.');
 }
 

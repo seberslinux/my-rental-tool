@@ -27,6 +27,8 @@ const { occupancyByProperty, forwardOccupancy, detectGaps, addDays } = require('
 // the attribution rule. Analytics uses the same functions.
 const { revenueEarned, revenueComing, avgRateEarned } = require('../services/revenue');
 const { getUpcomingHolidays } = require('../services/holidays-store');
+const aiAssist = require('../services/ai-assist');
+const revenueAdvice = require('../services/revenue-advice');
 const { getUpcomingSchoolHolidays } = require('../services/school-holidays');
 // One mapper for every Smoobu write path — see its header for why.
 const { mapSmoobuBooking } = require('../services/smoobu-mapper');
@@ -423,6 +425,39 @@ async function propertyOfNeed(key) {
   const issue = await getOne('SELECT property_id FROM maintenance_issues WHERE id = $1', [m[2]]);
   return issue ? issue.property_id : null;
 }
+
+/**
+ * Claude's advice on earning more from the months ahead.
+ *
+ * Reading the last answer is free; asking again costs an API call and
+ * takes a minute, so it only happens when somebody presses the button.
+ * Scoped like the rest of Home: the figures are only ever those of the
+ * properties this user may see.
+ */
+async function adviceProperties(req) {
+  const scoped = req.accessiblePropertyIds;
+  const only = Number((req.query && req.query.property_id) || (req.body && req.body.property_id)) || 0;
+  const rows = await getAll('SELECT id FROM properties WHERE ($1::int[] IS NULL OR id = ANY($1::int[])) ORDER BY id', [scoped || null]);
+  return rows.map((r) => r.id).filter((id) => !only || id === only);
+}
+
+router.get('/revenue-advice', scopeProperties, async (req, res) => {
+  const ids = await adviceProperties(req);
+  res.json({ available: aiAssist.available(), advice: ids.length ? await revenueAdvice.stored(ids) : null });
+});
+
+router.post('/revenue-advice', scopeProperties, async (req, res) => {
+  if (!aiAssist.available()) return res.status(503).json({ error: 'Claude is not set up yet. Add ANTHROPIC_API_KEY in Railway.' });
+  const ids = await adviceProperties(req);
+  if (!ids.length) return res.status(404).json({ error: 'No property to advise on' });
+  try {
+    res.json({ advice: await revenueAdvice.advise({ propertyIds: ids, question: req.body && req.body.question }) });
+  } catch (err) {
+    if (err instanceof aiAssist.AiError) return res.status(err.status).json({ error: err.message });
+    console.error('Revenue advice failed:', err.message);
+    res.status(500).json({ error: 'Could not put the figures together' });
+  }
+});
 
 router.post('/dashboard/dismiss', scopeProperties, async (req, res) => {
   const { key, severity } = req.body || {};

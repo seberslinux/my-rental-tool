@@ -3,6 +3,7 @@ import { LogIn, LogOut, Check, AlertCircle, ArrowRight, RefreshCw, Sparkles, Sho
 import { apiGet, Unauthorized } from '../data/session';
 import { PropertyRows, PropertyRow } from './PropertyRows';
 import { PeersSummaryCards, PeerSummaryRow } from './PeersSummary';
+import { RevenueAdvice } from './RevenueAdvice';
 
 /**
  * The home screen.
@@ -560,6 +561,9 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
         }
         </div>
       }
+
+      {/* What to do about those nights: Claude, asked on demand. */}
+      {!failed && <RevenueAdvice propertyId={propertyId} />}
 
       {/* 3. The state of each property, one row each. */}
       {!failed && <PropertyRows rows={properties} onChanged={load} onOpenBooking={onOpenBooking} />}

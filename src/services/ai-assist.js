@@ -71,7 +71,7 @@ function conversationBlock(messages) {
 }
 
 /** One request, the text that came back, refusals said plainly. */
-async function ask({ system, prompt, effort, maxTokens = 16000 }) {
+async function ask({ system, prompt, effort, maxTokens = 16000, timeout }) {
   let response;
   try {
     response = await api().beta.messages.create({
@@ -82,7 +82,8 @@ async function ask({ system, prompt, effort, maxTokens = 16000 }) {
       output_config: { effort },
       system,
       messages: [{ role: 'user', content: prompt }],
-    });
+    // A longer piece of thinking may ask for more time than a reply gets.
+    }, timeout ? { timeout } : undefined);
   } catch (err) {
     if (err instanceof AiError) throw err;
     if (err instanceof Anthropic.RateLimitError) throw new AiError(429, 'Claude is busy. Try again in a minute.');
@@ -170,4 +171,4 @@ async function stored(bookingSmoobuId, latestId) {
   return out;
 }
 
-module.exports = { available, draftReply, summary, stored, setClientForTests, AiError, MODEL };
+module.exports = { available, ask, draftReply, summary, stored, setClientForTests, AiError, MODEL };
