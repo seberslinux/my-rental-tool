@@ -300,7 +300,7 @@ router.get('/dashboard/today', scopeProperties, async (req, res) => {
   // The loft changed nothing on the page — the money least of all.
   const only = Number(req.query.property_id) || 0;
   if (only) properties = properties.filter((p) => p.id === only);
-  if (properties.length === 0) return res.json({ needs: [], board: [] });
+  if (properties.length === 0) return res.json({ needs: [], upcoming: [], summary: null });
   const ids = properties.map((p) => p.id);
 
   const [stays, jobs, issues, blocks, supplies] = await Promise.all([
@@ -381,6 +381,17 @@ router.get('/dashboard/today', scopeProperties, async (req, res) => {
     ).catch(() => []),
     getAll('SELECT key, severity FROM dismissed_needs').catch(() => []),
   ]);
+  // Deposit bookings whose balance is overdue or falls due this week.
+  // Like the holidays, never allowed to take the page down.
+  const balances = (await getAll(
+    `SELECT id, property_id, first_name, currency, (amount_cents - deposit_cents) / 100.0 AS balance,
+            to_char(balance_due, 'YYYY-MM-DD') AS balance_due
+       FROM payment_links
+      WHERE property_id = ANY($1) AND plan = 'deposit' AND status = 'booked'
+        AND balance_paid_at IS NULL AND balance_due <= $2::date + 7 AND check_out >= $2::date
+      ORDER BY balance_due`,
+    [ids, today]
+  ).catch(() => [])).map((b) => ({ ...b, balance: Number(b.balance) }));
   const healthResults = healthRows.map((r) => (typeof r.report === 'string' ? JSON.parse(r.report) : r.report));
   const dismissed = new Map(dismissedRows.map((r) => [r.key, r.severity]));
 
@@ -388,7 +399,7 @@ router.get('/dashboard/today', scopeProperties, async (req, res) => {
   // departure and arrival in the middle of it, and no clean asked for.
   res.json(buildToday({
     properties, stays: await require('../services/stay-links').joined(stays), jobs, issues, blocks, supplies, isFree, today, now, holidays,
-    healthResults, dismissed,
+    healthResults, dismissed, balances,
   }));
 });
 

@@ -66,6 +66,65 @@ function whenLabel(n) {
   return `in ${n} days`;
 }
 
+const rands = (n, currency = 'ZAR') =>
+  `${currency === 'ZAR' ? 'R' : `${currency} `}${Math.round(n).toLocaleString('en-US')}`;
+const shortDate = (ymdStr) =>
+  new Date(`${ymdStr}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+/**
+ * The three lines at the top of Home: what happens today, how much
+ * needs doing, and what could cost money if it is left.
+ *
+ * Words, not counts of counts. The page under it has every detail; this
+ * is what somebody reads in the five seconds before deciding whether to
+ * scroll at all.
+ *
+ * Risks are only the things the list below does NOT already carry —
+ * unsold nights and unpaid balances — and only past a threshold. A line
+ * that is there every morning is a line nobody reads, which is how the
+ * list under it came to be ignored.
+ */
+function summarise({ board, needs, money, balances, propertyName, day, soonDays }) {
+  const today = board.filter((b) => b.date === day).map((b) => {
+    if (b.kind === 'in') return `${b.guest} arrives at ${b.property} from ${b.time}`;
+    const who = b.cleaner ? `${b.cleaner.name} cleaning` : 'nobody cleaning yet';
+    return b.when === 'already left'
+      ? `${b.guest} has left ${b.property} · ${who}`
+      : `${b.guest} leaves ${b.property} by ${b.time} · ${who}`;
+  });
+  const next = board.find((b) => b.date > day) || null;
+
+  const soon = needs.filter((n) => !n.later);
+  const risks = [];
+
+  if (money && money.capacity_14 > 0) {
+    const unsold = Math.max(0, money.open_nights_14 - (money.blocked_nights_14 || 0));
+    if (unsold / money.capacity_14 >= 0.5) {
+      risks.push({
+        key: 'unsold14', tone: 'amber', nav: 'rates',
+        text: `${unsold} of ${money.capacity_14} nights in the next 14 days are unsold`,
+      });
+    }
+  }
+  for (const b of balances) {
+    const due = daysOut(b.balance_due, day);
+    risks.push({
+      key: `balance:${b.id}`, tone: due < 0 ? 'red' : 'amber', nav: 'direct',
+      text: `${b.first_name}'s balance of ${rands(b.balance, b.currency)} for ${propertyName(b.property_id)} ` +
+        (due < 0 ? `was due ${shortDate(b.balance_due)} and is unpaid` : due === 0 ? 'is due today' : `is due ${shortDate(b.balance_due)}`),
+    });
+  }
+  risks.sort((a, b) => (a.tone === 'red' ? 0 : 1) - (b.tone === 'red' ? 0 : 1));
+
+  return {
+    today,
+    next: today.length || !next ? null
+      : `${next.guest} ${next.kind === 'in' ? 'arrives at' : 'leaves'} ${next.property} ${next.when}`,
+    todo: { soon: soon.length, later: needs.length - soon.length, first: soon[0] ? soon[0].title : null },
+    risks,
+  };
+}
+
 /**
  * Everything the front page shows, from one pass over the same rows.
  *
@@ -94,6 +153,18 @@ function buildToday({
    * an amber does not silence the red it later becomes.
    */
   dismissed = new Map(),
+  /**
+   * Deposit bookings whose balance is still open and due soon or
+   * overdue: `{ property_id, first_name, balance, currency, balance_due }`.
+   * Already filtered by the caller; this only words them.
+   */
+  balances = [],
+  /**
+   * How far ahead "Needs you" speaks up in full. A clean that will not
+   * be ready a fortnight out is true and worth knowing, but it sat on
+   * the front page beside today's every single morning until then.
+   */
+  soonDays = 7,
   // How far the forward list looks. Seven days is a planning window.
   horizonDays = 7,
   // How far "needs you" looks. Two, because that list is about what is
@@ -507,14 +578,19 @@ function buildToday({
     return RANK[n.severity] > RANK[dismissed.get(n.key)];
   });
 
+  shown.sort((a, b) => a.sortAt - b.sortAt);
+  for (const n of shown) n.later = n.sortAt > soonDays;
+  board.sort((a, b) => a.sortAt - b.sortAt || (a.kind === 'out' ? -1 : 1));
+
   return {
-    needs: shown.sort((a, b) => a.sortAt - b.sortAt),
+    summary: summarise({ board, needs: shown, money, balances, propertyName, day, soonDays }),
+    needs: shown,
     money,
     supplies: suppliesRows,
     properties: propertyRows,
     // Seven days rather than two: two is not long enough to plan a
     // cleaner around, which is the main thing this is read for.
-    upcoming: board.sort((a, b) => a.sortAt - b.sortAt || (a.kind === 'out' ? -1 : 1)),
+    upcoming: board,
   };
 }
 
