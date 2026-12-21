@@ -1330,6 +1330,19 @@ async function runMigrations() {
     )
   `);
 
+  // The next-booking offer Smoobu's automated messages insert: one row,
+  // the shared code behind it and what each house was last sent.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS return_offer (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      code_id INTEGER REFERENCES discount_codes(id) ON DELETE SET NULL,
+      percent INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      applied JSONB,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
   console.log('Database migrations complete.');
 }
 
