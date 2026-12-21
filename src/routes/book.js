@@ -321,7 +321,7 @@ router.post('/visit', express.text({ type: '*/*', limit: '4kb' }), async (req, r
     await analytics.record({
       kind: b.k, path: b.p, house: b.h, referrer: b.r,
       utm_source: b.us, utm_medium: b.um, utm_campaign: b.uc, gclid: b.g, fbclid: b.f,
-      ip: req.ip, ua: req.get('user-agent'),
+      ip: req.ip, ua: req.get('user-agent'), lang: req.get('accept-language'),
     }).catch((err) => console.error('visit:', err.message));
   }
   res.status(204).end();

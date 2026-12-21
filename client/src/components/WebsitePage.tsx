@@ -21,7 +21,10 @@ interface Report {
   unmatched_bookings: number;
   pages: { path: string; views: number; visitors: number }[];
   campaigns: { source: string; campaign: string; visitors: number }[];
+  devices: Group[]; languages: Group[]; countries: Group[];
 }
+/** Visitors of one kind; a null key is a visit from before it was recorded. */
+interface Group { key: string | null; visitors: number; book_clicks: number }
 
 const CARD = 'bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)]';
 const PERIODS = [7, 30, 90];
@@ -32,6 +35,14 @@ const PAGE_NAMES: Record<string, string> = {
   '/book/the-loft': 'Loft booking page',
   '/book/hill-top-lodge': 'Lodge booking page',
 };
+const DEVICES: Record<string, string> = { phone: 'Phone', tablet: 'Tablet', desktop: 'Computer' };
+const named = (type: 'region' | 'language') => {
+  let names: Intl.DisplayNames | null = null;
+  try { names = new Intl.DisplayNames(['en'], { type }); } catch { /* an old browser: the code itself */ }
+  return (code: string) => { try { return (names && names.of(code)) || code; } catch { return code; } };
+};
+const countryName = named('region');
+const languageName = named('language');
 const money = (n: number) => `R${Math.round(n).toLocaleString('en-ZA')}`;
 const short = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short' });
 
@@ -59,6 +70,74 @@ function Bars({ days }: { days: Report['days'] }) {
       <div className="flex justify-between text-[11px] text-[#717171] mt-1">
         <span>{short(days[0].day)}</span><span>{short(days[days.length - 1].day)}</span>
       </div>
+    </div>);
+}
+
+/**
+ * The path to a booking, step by step: how many visitors reached each step,
+ * what share of the step before that is, and how many stopped there.
+ */
+function Funnel({ t }: { t: Report['totals'] }) {
+  const steps = [
+    { label: 'Visited the website', n: t.visitors },
+    { label: 'Looked at dates', n: t.book_clicks },
+    { label: 'Picked dates and saw a price', n: t.picked_dates },
+    { label: 'Started payment', n: t.started_payment },
+    { label: 'Booked', n: t.bookings },
+  ];
+  const top = Math.max(1, steps[0].n);
+  let worst = -1, worstLost = 0;
+  steps.forEach((s, i) => { if (i > 0) { const lost = steps[i - 1].n - s.n; if (lost > worstLost) { worstLost = lost; worst = i; } } });
+  return (
+    <div className={`${CARD} p-4`}>
+      <div className="text-[14px] font-semibold text-[#222222] mb-1">Where visitors stop</div>
+      <div className="text-[12px] text-[#717171] mb-3">Each step of the way to a booking, and how many went no further.</div>
+      <div className="space-y-2.5">
+        {steps.map((s, i) => {
+          const prev = i > 0 ? steps[i - 1].n : 0;
+          const lost = i > 0 ? Math.max(0, prev - s.n) : 0;
+          return (
+            <div key={s.label}>
+              <div className="flex justify-between text-[14px]">
+                <span className="text-[#222222]">{s.label}</span>
+                <span className="tabular-nums text-[#222222] font-medium">
+                  {s.n}{i > 0 && prev > 0 && <span className="text-[#717171] font-normal"> · {Math.round((s.n / prev) * 100)}% of the step before</span>}
+                </span>
+              </div>
+              <div className="h-[8px] bg-[#F0F0F0] rounded-full mt-1 overflow-hidden">
+                <div className="h-full bg-[#FF385C] rounded-full" style={{ width: `${Math.min(100, (s.n / top) * 100)}%` }} />
+              </div>
+              {i > 0 && lost > 0 &&
+                <div className={`text-[12px] mt-1 ${i === worst ? 'text-[#991B1B] font-medium' : 'text-[#717171]'}`}>
+                  {lost} stopped before this step{i === worst ? ': the biggest drop' : ''}
+                </div>
+              }
+            </div>);
+        })}
+      </div>
+      <p className="text-[12px] text-[#717171] mt-3">
+        {t.enquiries} visitor{t.enquiries === 1 ? '' : 's'} went to WhatsApp or email instead. A booking paid on a different day or device than the visit can make a later step larger than the one before.
+      </p>
+    </div>);
+}
+
+/** Visitors split one way (device, language, country), with how many looked at dates. */
+function Breakdown({ title, groups, name }: { title: string; groups: Group[]; name: (key: string) => string }) {
+  const total = groups.reduce((s, g) => s + g.visitors, 0);
+  return (
+    <div className={`${CARD} p-4`}>
+      <div className="flex justify-between items-baseline mb-2">
+        <div className="text-[14px] font-semibold text-[#222222]">{title}</div>
+        <div className="text-[12px] text-[#717171]">visitors · looked at dates</div>
+      </div>
+      {groups.map((g) =>
+        <div key={g.key ?? 'unknown'} className="flex justify-between py-1.5 border-t border-[#F0F0F0] first:border-0 text-[14px]">
+          <span className={`truncate pr-3 ${g.key ? 'text-[#222222]' : 'text-[#717171]'}`}>{g.key ? name(g.key) : 'Unknown'}</span>
+          <span className="tabular-nums text-[#484848] whitespace-nowrap">
+            {g.visitors} <span className="text-[#717171]">({total ? Math.round((g.visitors / total) * 100) : 0}%)</span> · {g.book_clicks}
+          </span>
+        </div>
+      )}
     </div>);
 }
 
@@ -105,6 +184,8 @@ export function WebsitePage() {
                 <div className="text-[14px] font-semibold text-[#222222] mb-3">Visitors per day</div>
                 <Bars days={report.days} />
               </div>
+
+              <Funnel t={t} />
 
               <div className={`${CARD} p-4`}>
                 <div className="text-[14px] font-semibold text-[#222222] mb-1">Where visitors came from</div>
@@ -160,6 +241,15 @@ export function WebsitePage() {
                 )}
                 </div>
               </div>
+
+              <div className="grid md:grid-cols-3 gap-4">
+                <Breakdown title="Device" groups={report.devices} name={(k) => DEVICES[k] || k} />
+                <Breakdown title="Country" groups={report.countries} name={countryName} />
+                <Breakdown title="Language" groups={report.languages} name={languageName} />
+              </div>
+              <p className="text-[12px] text-[#717171]">
+                Country is where the visitor's network is registered, which can differ from where they are. Visits from before device, country and language were recorded show as Unknown.
+              </p>
             </>
         }
           <p className="text-[12px] text-[#717171]">
