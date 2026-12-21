@@ -209,15 +209,35 @@ async function blockDates(apartmentId, from, to, note = '', apiKey) {
  */
 async function createReservation({
   apartmentId, channelId, arrivalDate, departureDate, firstName, lastName = '', email, phone,
-  adults = 2, children = 0, price, notice = '', prepayment = null,
+  adults = 2, children = 0, price, notice = '', prepayment = null, paid = true,
 }, apiKey) {
   const client = getClient(apiKey);
   const res = await client.post('/reservations', {
     apartmentId, channelId, arrivalDate, departureDate,
     firstName, lastName, email, phone, adults, children,
-    price, priceStatus: prepayment == null ? 1 : 0, notice,
+    price, priceStatus: prepayment == null && paid ? 1 : 0, notice,
     ...(prepayment == null ? {} : { prepayment, prepaymentStatus: 1 }),
   });
+  return res.data;
+}
+
+/**
+ * Change a booking. Only what Smoobu's API lets a booking change: who
+ * and how many, the notes, the times, the price and whether it is paid.
+ * Not the dates and not the property — Smoobu has no call for those,
+ * which is why a longer stay is a second booking (stay-extensions).
+ */
+const UPDATABLE = ['arrivalTime', 'departureTime', 'price', 'priceStatus', 'guestName', 'guestEmail', 'guestPhone', 'notice', 'adults', 'children'];
+async function updateReservation(reservationId, fields, apiKey) {
+  const body = Object.fromEntries(UPDATABLE.filter((k) => fields[k] !== undefined).map((k) => [k, fields[k]]));
+  if (!Object.keys(body).length) throw new Error('Nothing to change');
+  const res = await getClient(apiKey).put(`/reservations/${reservationId}`, body);
+  return res.data;
+}
+
+/** Cancel a booking. Smoobu keeps it, as a cancelled booking. */
+async function cancelReservation(reservationId, apiKey) {
+  const res = await getClient(apiKey).delete(`/reservations/${reservationId}`);
   return res.data;
 }
 
@@ -363,6 +383,8 @@ async function sendGuestMessage(reservationId, subject, messageBody, apiKey) {
 
 module.exports = {
   createReservation,
+  updateReservation,
+  cancelReservation,
   markReservationPaid,
   directChannelId,
   setRatesForDates,

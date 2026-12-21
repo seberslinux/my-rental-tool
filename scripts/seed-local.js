@@ -110,6 +110,9 @@ async function seedProperties(ownerId) {
 
 async function seedBookings([hilltop, loft]) {
   await pool.query('DELETE FROM bookings WHERE smoobu_id >= 990000');
+  // An extension tried in the sandbox would otherwise outlive its booking
+  // and leave the stay it extended refusing to be extended again.
+  await pool.query('DELETE FROM booking_extensions WHERE parent_smoobu_id >= 990000 OR extension_smoobu_id >= 990000');
 
   const rows = [
     // Past — these are what Revenue Earned reports on.

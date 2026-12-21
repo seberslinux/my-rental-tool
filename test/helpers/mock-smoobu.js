@@ -50,6 +50,9 @@ const calls = {
   createCustomPlaceholder: [],
   updateCustomPlaceholder: [],
   setPlaceholderTranslation: [],
+  createReservation: [],
+  updateReservation: [],
+  cancelReservation: [],
 };
 
 function reset() {
@@ -71,6 +74,9 @@ function reset() {
   calls.createCustomPlaceholder.length = 0;
   calls.updateCustomPlaceholder.length = 0;
   calls.setPlaceholderTranslation.length = 0;
+  calls.createReservation.length = 0;
+  calls.updateReservation.length = 0;
+  calls.cancelReservation.length = 0;
   // Re-install stubs each reset in case a previous test replaced them.
   smoobu.getBookings = async ({ page = 1 } = {}) => {
     if (failWith && (!failWith.name || failWith.name === 'getBookings')) throw failWith.error;
@@ -108,6 +114,23 @@ function reset() {
   smoobu.setRates = async (apartmentId, from, to, price) => {
     calls.setRates.push({ apartmentId, from, to, price });
     return { ok: true };
+  };
+  // Booking writes. Stubbed by default so no test can reach the real
+  // Smoobu by forgetting to; each new booking gets the next id.
+  smoobu.createReservation = async (fields) => {
+    if (failWith && (!failWith.name || failWith.name === 'createReservation')) throw failWith.error;
+    calls.createReservation.push(fields);
+    return { id: 800000 + calls.createReservation.length };
+  };
+  smoobu.updateReservation = async (reservationId, fields) => {
+    if (failWith && (!failWith.name || failWith.name === 'updateReservation')) throw failWith.error;
+    calls.updateReservation.push({ reservationId, fields });
+    return { status: 200 };
+  };
+  smoobu.cancelReservation = async (reservationId) => {
+    if (failWith && (!failWith.name || failWith.name === 'cancelReservation')) throw failWith.error;
+    calls.cancelReservation.push({ reservationId });
+    return { success: true };
   };
   smoobu.blockDates = async (apartmentId, from, to, note) => {
     calls.blockDates.push({ apartmentId, from, to, note });

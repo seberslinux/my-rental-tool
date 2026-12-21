@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { Booking, properties, formatTotal, stayStatus, holidaysDuring , cleanForBooking } from '../data/properties';
 import { fmtParty } from '../data/format';
 import { ChecklistEditor } from './ChecklistEditor';
+import { ExtendStay, CancelBooking } from './BookingChanges';
 
 /** What the host can choose as where a guest came from; matches the server's list. */
 const LEAD_SOURCES = ['Airbnb', 'Booking.com', 'VRBO', 'Website', 'Direct', 'Stayed before', 'Google', 'Instagram', 'Facebook', 'A friend', 'Airbnb or Booking.com', 'Other'];
@@ -118,6 +119,8 @@ function GuestContact({ booking }: {booking: Booking;}) {
 interface BookingDetailSheetProps {
   booking: Booking | null;
   onClose: () => void;
+  /** The stay was extended or cancelled: the page underneath is out of date. */
+  onBookingChanged?: () => void;
   /**
    * Ask for a cleaner for this stay or block.
    *
@@ -139,7 +142,7 @@ interface BookingDetailSheetProps {
  * its title and left most of the panel empty, so from `sm` up it becomes a
  * centred dialog of readable width.
  */
-export function BookingDetailSheet({ booking, onClose, onRequestCleaner, onMessageGuest }: BookingDetailSheetProps) {
+export function BookingDetailSheet({ booking, onClose, onRequestCleaner, onMessageGuest, onBookingChanged }: BookingDetailSheetProps) {
   // Extras asked for on this stay alone.
   const [editingExtras, setEditingExtras] = useState(false);
   // Escape closes it — on a laptop the click target is far from the pointer.
@@ -160,6 +163,8 @@ export function BookingDetailSheet({ booking, onClose, onRequestCleaner, onMessa
   );
   const perNight = nights > 0 ? Math.round(booking.total / nights) : 0;
   const isBlocked = booking.type === 'blocked';
+  const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+  const hasEnded = booking.checkOut.getTime() < startOfToday.getTime();
   // The clean that follows this stay, if one is arranged.
   const linkedClean = booking.type === 'blocked' ? null : cleanForBooking(booking);
 
@@ -337,6 +342,14 @@ export function BookingDetailSheet({ booking, onClose, onRequestCleaner, onMessa
             </button>
           }
 
+          {/* Staying on. Any guest's stay, while it has not ended: the
+              extra nights are a direct booking whatever the channel. Keyed
+              by the stay so one guest's half-filled form never shows on
+              the next sheet opened. */}
+          {!isBlocked && !hasEnded &&
+          <ExtendStay key={`extend-${booking.smoobuId}`} booking={booking} onChanged={onBookingChanged} />
+          }
+
           {!isBlocked && booking.total > 0 &&
           <div className="mt-5 rounded-xl bg-[#F7F7F7] px-4 py-3">
               <Row label="Guest total" value={formatTotal(booking.total)} muted />
@@ -431,6 +444,12 @@ export function BookingDetailSheet({ booking, onClose, onRequestCleaner, onMessa
             className="mt-5 w-full h-[44px] rounded-[10px] border border-[#DDDDDD] text-[14px] font-semibold hover:bg-[#F7F7F7]">
               Request a cleaner
             </button>
+          }
+
+          {/* Only a direct booking is ours to cancel; a channel's is
+              cancelled on the channel. The server holds the same line. */}
+          {booking.type === 'direct' && !hasEnded &&
+          <CancelBooking key={`cancel-${booking.smoobuId}`} booking={booking} onChanged={onBookingChanged} />
           }
         </div>
       </div>

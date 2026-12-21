@@ -9,6 +9,7 @@ const { notify } = require('./notify');
 const { loadAvailability, cleanerDayStatus, prettyDate } = require('./availability');
 // What cleaning a property needs, decided apart from who does it.
 const { planCleans, missingFrom } = require('./cleaning-plan');
+const stayLinks = require('./stay-links');
 const { STILL_ON_SQL } = require('./job-life');
 // Never `*`: the row holds the PIN hash. See that module.
 const { cleanerColumns } = require('../db/cleaner-columns');
@@ -35,6 +36,10 @@ async function assignCleanerForCheckout(booking, nextBooking = null) {
     console.error(`Property ${booking.property_id} not found`);
     return null;
   }
+  // The guests are staying on under a second booking (stay-links): this
+  // booking's last day is not a checkout, and the clean belongs to the
+  // booking that ends the stay.
+  if (await stayLinks.liveExtensionOf(booking.smoobu_id)) return null;
   return assignInternal(property, ymd(booking.check_out), 'checkout', booking.smoobu_id, nextBooking);
 }
 
@@ -457,7 +462,9 @@ async function runAssignmentForAllCheckouts() {
       [property.id, since, horizon]
     );
 
-    const planned = planCleans({ property, stays, jobs, from: today, to: horizon });
+    // An extended stay is planned as the one stay it is: no clean on the
+    // day the first booking ends, one on the day the guests really leave.
+    const planned = planCleans({ property, stays: await stayLinks.joined(stays), jobs, from: today, to: horizon });
 
     for (const need of missingFrom(planned, jobs)) {
       // Who arrives next decides how long the cleaner has. Blocks are not
@@ -502,6 +509,45 @@ async function unassignCleanerFromBooking(smoobuId) {
   }
 }
 
+/**
+ * The guests are staying on, so the clean on their old last day is off.
+ *
+ * Said as what it is. "That booking was cancelled" would be untrue, and
+ * a cleaner told a job is cancelled does not expect another one for the
+ * same guests a few days later — which is exactly what follows, when
+ * the extension's own checkout is assigned.
+ */
+async function releaseCleanForExtendedStay(parentSmoobuId, newCheckOut) {
+  const jobs = await getAll(
+    `SELECT cj.*, p.name as property_name
+     FROM cleaning_jobs cj
+     JOIN properties p ON cj.property_id = p.id
+     WHERE cj.started_at IS NULL AND cj.completed_at IS NULL
+       AND (cj.booking_id = $1
+            -- A clean somebody was sent to by hand carries no booking: it
+            -- is this stay's if it sits on the day the stay used to end.
+            OR (cj.booking_id IS NULL AND EXISTS (
+                  SELECT 1 FROM bookings b
+                   WHERE b.smoobu_id = $1 AND b.property_id = cj.property_id
+                     AND b.check_out::date = cj.cleaning_date::date)))`,
+    [parentSmoobuId]
+  );
+  for (const job of jobs) {
+    const gone = await getAll(
+      'DELETE FROM cleaning_jobs WHERE id = $1 AND started_at IS NULL AND completed_at IS NULL RETURNING id', [job.id]
+    );
+    if (!gone.length || !job.cleaner_id) continue;
+    await notify({
+      event: 'job_cancelled',
+      title: `${job.property_name} on ${prettyDate(job.cleaning_date)} is off`,
+      body: `The guests are staying on${newCheckOut ? ` until ${prettyDate(newCheckOut)}` : ''}, so there is no clean that day.`,
+      propertyId: job.property_id, cleanerId: job.cleaner_id, jobId: job.id,
+      link: '/',
+    });
+  }
+  return jobs.length;
+}
+
 // Re-run assignment for a modified booking
 // smoobuId: the Smoobu booking ID
 async function reassignCleanerForBooking(smoobuId) {
@@ -538,4 +584,5 @@ module.exports = {
   runAssignmentForAllCheckouts,
   unassignCleanerFromBooking,
   reassignCleanerForBooking,
+  releaseCleanForExtendedStay,
 };

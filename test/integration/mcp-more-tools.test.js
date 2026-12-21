@@ -258,3 +258,112 @@ test('get_inventory and channel_health answer', async () => {
   const health = await callTool(token, 'channel_health');
   assert.equal(health.error, null);
 });
+
+// --- changing a booking -----------------------------------------------------
+
+/** A stay at the loft from day 30 to 32, with the two nights after it priced and free. */
+async function stayAtTheLoft(loft, overrides = {}) {
+  const b = await seedBooking({
+    property: loft, smoobu_id: 7001, guest_name: 'Anna Guest', check_in: inDays(30), check_out: inDays(32), platform: 'Airbnb', ...overrides,
+  });
+  await pool.query(
+    'UPDATE bookings SET raw_payload = $2::jsonb WHERE smoobu_id = $1',
+    [b.smoobu_id, JSON.stringify({ firstname: 'Anna', lastname: 'Guest', email: 'anna@example.com', phone: '082 000 0000', adults: 2 })]
+  );
+  mockSmoobu.setDailyRates({ [loft.smoobu_id]: {
+    [inDays(32)]: { price: 2000, available: 1, min_length_of_stay: 2 },
+    [inDays(33)]: { price: 2000, available: 1, min_length_of_stay: 2 },
+  } });
+  return b;
+}
+
+test('the booking tools are offered, the ones that write say to ask first, and cancelling is marked destructive', async () => {
+  const { admin } = await setup();
+  const tools = (await rpc(await connect(admin), 'tools/list')).body.result.tools;
+  const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
+  for (const name of ['quote_extension', 'extend_stay', 'update_booking', 'cancel_booking']) assert.ok(byName[name], `${name} is offered`);
+  assert.equal(byName.quote_extension.annotations.readOnlyHint, true);
+  for (const name of ['extend_stay', 'update_booking']) {
+    assert.equal(byName[name].annotations.readOnlyHint, false);
+    assert.match(byName[name].description, /[Cc]onfirm .* with the user before calling/);
+  }
+  assert.equal(byName.cancel_booking.annotations.destructiveHint, true);
+  assert.match(byName.cancel_booking.description, /Only call it when the user has said/);
+});
+
+test('list_bookings gives the booking_id the booking tools take', async () => {
+  const { admin, loft } = await setup();
+  await stayAtTheLoft(loft);
+  const { data } = await callTool(await connect(admin), 'list_bookings', {});
+  assert.equal(data.bookings[0].booking_id, 7001);
+});
+
+test('a stay is quoted and extended through the tools, without the guest\'s contact details coming back', async () => {
+  const { admin, loft } = await setup();
+  await stayAtTheLoft(loft);
+  process.env.SMOOBU_DIRECT_CHANNEL_ID = '3697409';
+  const token = await connect(admin);
+  try {
+    const quote = await callTool(token, 'quote_extension', { booking_id: 7001, new_check_out: inDays(33) });
+    assert.equal(quote.error, null);
+    assert.equal(quote.data.extra_nights, 1);
+    assert.equal(quote.data.available, true);
+    assert.equal(quote.data.cleaning, 0);
+    assert.equal(mockSmoobu.calls.createReservation.length, 0, 'a quote books nothing');
+
+    const link = await callTool(token, 'extend_stay', { booking_id: 7001, new_check_out: inDays(33) });
+    assert.equal(link.error, null);
+    assert.equal(link.data.mode, 'link');
+    assert.match(link.data.link.url, /\/pay\/[\w-]+$/);
+    assert.ok(!JSON.stringify(link.data).includes('anna@example.com'), 'the link comes back without the guest\'s email');
+    assert.equal(mockSmoobu.calls.createReservation.length, 0, 'a link books nothing until it is paid');
+
+    const booked = await callTool(token, 'extend_stay', { booking_id: 7001, new_check_out: inDays(34), pay: 'paid', amount: 4000 });
+    assert.equal(booked.error, null);
+    assert.equal(booked.data.mode, 'booked');
+    assert.equal(mockSmoobu.calls.createReservation.length, 1);
+    assert.equal(mockSmoobu.calls.createReservation[0].arrivalDate, inDays(32));
+    assert.equal(mockSmoobu.calls.createReservation[0].departureDate, inDays(34));
+  } finally {
+    delete process.env.SMOOBU_DIRECT_CHANNEL_ID;
+  }
+});
+
+test('the tools refuse to edit or cancel a channel\'s booking, and say where to do it', async () => {
+  const { admin, loft } = await setup();
+  await stayAtTheLoft(loft);
+  const token = await connect(admin);
+  const edit = await callTool(token, 'update_booking', { booking_id: 7001, adults: 3 });
+  assert.match(edit.error, /came through Airbnb; change it there/);
+  const cancel = await callTool(token, 'cancel_booking', { booking_id: 7001 });
+  assert.match(cancel.error, /came through Airbnb; cancel it there/);
+  assert.equal(mockSmoobu.calls.updateReservation.length + mockSmoobu.calls.cancelReservation.length, 0);
+});
+
+test('a direct booking is changed and cancelled through the tools', async () => {
+  const { admin, loft } = await setup();
+  await stayAtTheLoft(loft, { platform: 'Direct booking' });
+  const token = await connect(admin);
+  const edit = await callTool(token, 'update_booking', { booking_id: 7001, adults: 4, arrival_time: '17:00' });
+  assert.equal(edit.error, null);
+  assert.deepEqual(mockSmoobu.calls.updateReservation[0].fields, { adults: 4, arrivalTime: '17:00' });
+  const cancel = await callTool(token, 'cancel_booking', { booking_id: 7001 });
+  assert.equal(cancel.error, null);
+  assert.equal(cancel.data.cancelled, true);
+  assert.deepEqual(mockSmoobu.calls.cancelReservation, [{ reservationId: 7001 }]);
+});
+
+test('a manager cannot change a booking at a property that is not theirs', async () => {
+  const { manager, lodge } = await setup();
+  await seedBooking({ property: lodge, smoobu_id: 7002, check_in: inDays(30), check_out: inDays(32), platform: 'Direct booking' });
+  const token = await connect(manager);
+  for (const [name, args] of [
+    ['quote_extension', { booking_id: 7002, new_check_out: inDays(33) }],
+    ['extend_stay', { booking_id: 7002, new_check_out: inDays(33), pay: 'paid' }],
+    ['update_booking', { booking_id: 7002, adults: 3 }],
+    ['cancel_booking', { booking_id: 7002 }],
+  ]) {
+    assert.match((await callTool(token, name, args)).error, /No booking like that here/, name);
+  }
+  assert.equal(mockSmoobu.calls.createReservation.length + mockSmoobu.calls.updateReservation.length + mockSmoobu.calls.cancelReservation.length, 0);
+});
