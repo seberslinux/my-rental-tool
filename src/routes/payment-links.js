@@ -10,6 +10,8 @@ const links = require('../services/payment-links');
 const accounts = require('../services/payment-accounts');
 const site = require('../services/website-booking');
 const codes = require('../services/discount-codes');
+const returnOffer = require('../services/return-offer');
+const { getApiKeyForUser } = require('../services/api-key-resolver');
 const { bookingBaseUrl } = require('../middleware/booking-host');
 
 const router = express.Router();
@@ -127,6 +129,23 @@ router.post('/codes/:id/disable', requireRole('admin'), async (req, res) => {
     if (!c) return res.status(404).json({ error: 'Code not found' });
     res.json(c);
   } catch (err) { send(res, err); }
+});
+
+// The next-booking offer Smoobu's automated messages insert. Admins only:
+// it makes a shared discount code and changes what every guest is told.
+router.get('/return-offer', requireRole('admin'), async (req, res) => {
+  try { res.json(await returnOffer.current()); } catch (err) { send(res, err); }
+});
+
+router.post('/return-offer', requireRole('admin'), async (req, res) => {
+  try {
+    const b = req.body || {};
+    const apiKey = await getApiKeyForUser(req.user.id);
+    res.json(await returnOffer.apply({ percent: b.percent, text: b.text, newCode: Boolean(b.new_code), userId: req.user.id, apiKey }));
+  } catch (err) {
+    if (err.response) { console.error('Return offer: Smoobu failed —', err.response.status, err.message); return res.status(502).json({ error: 'Could not reach Smoobu. Nothing was changed there.' }); }
+    send(res, err);
+  }
 });
 
 module.exports = router;

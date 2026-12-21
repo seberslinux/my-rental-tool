@@ -193,6 +193,83 @@ interface Code {
  * house that puts the code in for them; the website itself never mentions
  * codes. Paste the link into the email to the guest.
  */
+interface ReturnOffer {
+  placeholder: string;
+  default_text: string;
+  offer: { percent: number; text: string; updated_at: string; code: { code: string; uses: number; max_uses: number; expires_on: string; usable: boolean } | null } | null;
+  houses: { property_id: number; name: string; in_smoobu: boolean; message: string | null }[];
+  failed?: string[];
+}
+
+/**
+ * The next-booking offer Smoobu's automated messages insert.
+ *
+ * The wording, the percentage and the shared code are set here and
+ * written to Smoobu as the [return_offer] placeholder of each house.
+ * Nothing is sent from here: a guest reads it once a Smoobu template
+ * uses the placeholder, which is set up in Smoobu itself.
+ */
+function ReturnOfferSection() {
+  const [data, setData] = useState<ReturnOffer | null>(null);
+  const [percent, setPercent] = useState('10');
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const take = (d: ReturnOffer) => { setData(d); setPercent(String(d.offer ? d.offer.percent : 10)); setText(d.offer ? d.offer.text : d.default_text); };
+  useEffect(() => { apiGet<ReturnOffer>('/api/payment-links/return-offer').then(take).catch(() => setError('Could not load the offer.')); }, []);
+  const save = async (newCode: boolean) => {
+    setBusy(true); setError(''); setNote('');
+    try {
+      const d = await post<ReturnOffer>('/api/payment-links/return-offer', { percent: Number(percent), text, new_code: newCode });
+      take(d);
+      setNote(d.failed && d.failed.length ? `Smoobu did not take the text for ${d.failed.join(', ')}. Try again.` : 'Saved. Smoobu now inserts this text.');
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  if (!data) return error ? <div className="text-[13px] text-[#C13515] mb-6">{error}</div> : null;
+  const code = data.offer && data.offer.code;
+  return (
+    <>
+      <div className={SECTION}>Next-booking offer in the automatic messages</div>
+      <div className={`${CARD} p-4 mb-6 grid gap-3`}>
+        <div className="text-[13px] text-[#717171]">
+          An invitation to book direct next time, with each house's link and one shared discount code. Smoobu adds it to any automatic message
+          whose template contains <b className="font-mono text-[#222222]">{data.placeholder}</b>; add that to the after-checkout or review template in Smoobu once.
+          Nothing is sent from here.
+        </div>
+        <div className="flex gap-2 items-start flex-wrap">
+          <div className="w-[90px]">
+            <label className={LABEL}>Discount %</label>
+            <input className={INPUT} type="number" min={1} max={50} value={percent} onChange={(e) => setPercent(e.target.value)} aria-label="Offer discount percent" />
+          </div>
+          <div className="flex-1 min-w-[240px]">
+            <label className={LABEL}>Text ({'{house}'}, {'{percent}'}, {'{link}'} and {'{code}'} are filled in)</label>
+            <textarea className={`${INPUT} h-[120px] py-2 leading-snug`} value={text} maxLength={1200} onChange={(e) => setText(e.target.value)} aria-label="Offer text" />
+          </div>
+        </div>
+        <div className="flex gap-3 items-center flex-wrap">
+          <button onClick={() => save(false)} disabled={busy} className="px-4 h-[40px] rounded-[8px] bg-[#222222] text-white text-[14px] font-semibold disabled:opacity-60">
+            {busy ? 'Saving…' : data.offer ? 'Save to Smoobu' : 'Create the offer'}
+          </button>
+          {code && <button onClick={() => save(true)} disabled={busy} className="text-[13px] underline text-[#717171]">Replace the code</button>}
+          {code && <span className="text-[13px] text-[#717171]">
+            <b className="font-mono text-[#222222]">{code.code}</b> · used {code.uses} of {code.max_uses} · until {day(code.expires_on)}{!code.usable && ' · no longer usable: save to make a new one'}
+          </span>}
+        </div>
+        {error && <div className="text-[13px] text-[#C13515]">{error}</div>}
+        {note && <div className="text-[13px] text-[#717171]">{note}</div>}
+        {data.houses.length === 0 && <div className="text-[13px] text-[#717171]">Switch a house on for the website first: the offer needs its booking link.</div>}
+        {data.houses.filter((h) => h.message).map((h) => (
+          <div key={h.property_id} className="border-t border-[#EBEBEB] pt-2">
+            <div className="text-[12px] font-semibold text-[#717171] mb-1">{h.name}{h.in_smoobu ? ' · in Smoobu' : ' · not in Smoobu yet'}</div>
+            <div className="text-[13px] text-[#222222] whitespace-pre-wrap break-words">{h.message}</div>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
 function CodesSection({ houses }: { houses: { slug: string; name: string }[] }) {
   const [codes, setCodes] = useState<Code[]>([]);
   const [label, setLabel] = useState('');
@@ -423,6 +500,7 @@ export function DirectBookingPage({ initialPropertyId, isAdmin = false }: { init
             onSaved={(saved) => setWebsite(website.map((x) => (x.property_id === saved.property_id ? saved : x)))} />)}
         </div>
         <CodesSection houses={website.filter((w) => w.enabled).map((w) => ({ slug: w.slug, name: propertyName[w.property_id] || w.slug }))} />
+        <ReturnOfferSection />
       </>}
 
       <div className={SECTION}>Payment links</div>

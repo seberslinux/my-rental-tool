@@ -265,6 +265,24 @@ function register(server, { app, userOf }) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   }, async (a, extra) => ok(await call(extra, { method: 'POST', url: '/api/auto-message-texts', body: a })));
 
+  tool('get_next_booking_offer', {
+    title: 'Next-booking offer',
+    description: 'The invitation to book direct next time that Smoobu\'s automated messages insert through the [return_offer] placeholder: the discount percentage, the wording, the shared discount code and how often it was used, and the exact text each house\'s guests read. It reaches a guest only if a template in Smoobu contains [return_offer], which the user sets up in Smoobu itself. Admins only.',
+    inputSchema: {},
+    annotations: read,
+  }, async (a, extra) => ok(await call(extra, { url: '/api/payment-links/return-offer' })));
+
+  tool('set_next_booking_offer', {
+    title: 'Change the next-booking offer',
+    description: 'Sets the next-booking offer and writes it to Smoobu for every house that takes website bookings, so every automated message whose template contains [return_offer] says the new text from then on, to every guest. It sends no message itself. The text may use {house}, {percent}, {link} and {code} and must contain {link} or {code}; left out, the standard wording is used. A new shared code is made when the percentage changes or new_code is true, and the old code then stops working, including for guests who already received it. Show the user the percentage and the exact text and get a yes before calling. Admins only.',
+    inputSchema: {
+      percent: z.number().int().min(1).max(50),
+      text: z.string().max(1200).optional().describe('The exact wording the user approved; left out, the standard wording'),
+      new_code: z.boolean().optional().describe('true replaces the shared code; the old one stops working'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  }, async (a, extra) => ok(await call(extra, { method: 'POST', url: '/api/payment-links/return-offer', body: a })));
+
   tool('list_payment_links', {
     title: 'Payment links',
     description: 'Payment links and website bookings: guest, dates, amount, status (open, pending, booked, paid but not booked, expired, cancelled) and where each one came from.',
