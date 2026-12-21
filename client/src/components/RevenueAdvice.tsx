@@ -3,11 +3,13 @@ import { Sparkles, ChevronDown, RefreshCw } from 'lucide-react';
 import { apiGet } from '../data/session';
 
 /**
- * Claude's advice on earning more from the months ahead.
+ * Claude's standing brief: the next three days, and earning more from
+ * the months ahead.
  *
- * The server puts the figures together — what is booked and open, what
+ * One button, one fixed prompt, nothing to type. The server puts the
+ * figures together — what needs doing, what is booked and open, what
  * the competitors on Airbnb have sold and ask, last year, the holidays —
- * and asks Claude what to do now and month by month. Nothing is changed
+ * and asks Claude the same questions every time. Nothing is changed
  * by it: the advice is text, and prices are still set on the Rates page.
  *
  * The last answer is kept and shown with its date, because asking again
@@ -15,7 +17,7 @@ import { apiGet } from '../data/session';
  * section until opened; the rest is detail for when there is time.
  */
 
-interface Advice {text: string;question: string;at: string;}
+interface Advice {text: string;at: string;}
 
 /** "## Heading" and "- line" are the whole format the prompt asks for. */
 function sections(text: string) {
@@ -43,7 +45,6 @@ const when = (iso: string) => {
 export function RevenueAdvice({ propertyId = 0 }: {propertyId?: number;}) {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [advice, setAdvice] = useState<Advice | null>(null);
-  const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
@@ -65,7 +66,7 @@ export function RevenueAdvice({ propertyId = 0 }: {propertyId?: number;}) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ property_id: propertyId || undefined, question: question.trim() || undefined })
+        body: JSON.stringify({ property_id: propertyId || undefined })
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) { setError(body.error || 'Could not get the advice'); return; }
@@ -82,7 +83,7 @@ export function RevenueAdvice({ propertyId = 0 }: {propertyId?: number;}) {
   if (available === null || (!available && !advice)) return null;
 
   const parts = advice ? sections(advice.text) : [];
-  const shown = open ? parts : parts.slice(0, 2);
+  const shown = open ? parts : parts.slice(0, 3);
 
   return (
     <div className="mb-6">
@@ -92,9 +93,6 @@ export function RevenueAdvice({ propertyId = 0 }: {propertyId?: number;}) {
       <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] px-4 py-3">
         {advice ?
         <>
-            {advice.question &&
-          <p className="text-[13px] text-[#717171] mb-2">You asked: {advice.question}</p>
-          }
             {shown.map((s, i) =>
           <div key={`${s.title}:${i}`} className={i > 0 ? 'mt-3' : ''}>
                 {s.title && <div className="text-[13px] font-semibold text-[#222222] mb-1">{s.title}</div>}
@@ -106,10 +104,10 @@ export function RevenueAdvice({ propertyId = 0 }: {propertyId?: number;}) {
             )}
               </div>
           )}
-            {parts.length > 2 &&
+            {parts.length > 3 &&
           <button onClick={() => setOpen((v) => !v)}
           className="mt-2 flex items-center gap-1 text-[13px] font-semibold text-[#717171]">
-                {open ? 'Show less' : 'Month by month'}
+                {open ? 'Show less' : 'Prices and month by month'}
                 <ChevronDown className={`w-3.5 h-3.5 ${open ? 'rotate-180' : ''}`} />
               </button>
           }
@@ -119,27 +117,21 @@ export function RevenueAdvice({ propertyId = 0 }: {propertyId?: number;}) {
           </> :
 
         <p className="text-[14px] text-[#222222] leading-snug">
-            Ask Claude where money is being left: what to do now, and whether to hold, lower or raise prices
-            in each of the next four months, from your bookings, your rates and what the competitors on Airbnb are selling.
+            Claude's brief: what needs doing or answering in the next three days, whether you are booked enough
+            against the competitors, the other house and last year, any dip or holiday in the next four months,
+            and whether to hold, lower or raise prices.
           </p>
         }
 
         {available &&
         <div className="mt-3 pt-3 border-t border-[#F0F0F0]">
-            <input
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            maxLength={500}
-            disabled={busy}
-            placeholder="Anything in particular? e.g. should I lower February?"
-            className="w-full h-[40px] px-3 rounded-[8px] border border-[#DDDDDD] text-[14px] text-[#222222] placeholder:text-[#B0B0B0] disabled:opacity-60" />
-            <div className="mt-2 flex items-center gap-3">
+            <div className="flex items-center gap-3">
               <button
               onClick={ask}
               disabled={busy}
               className="flex items-center gap-1.5 h-[38px] px-4 rounded-[8px] bg-[#222222] text-white text-[14px] font-semibold disabled:opacity-60">
                 {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                {busy ? 'Claude is reading the figures…' : advice ? 'Ask again' : 'Ask Claude'}
+                {busy ? 'Claude is reading the figures…' : advice ? 'Run again' : 'Run the brief'}
               </button>
               {busy && <span className="text-[12px] text-[#717171]">This takes about a minute.</span>}
             </div>

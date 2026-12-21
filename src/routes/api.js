@@ -280,7 +280,7 @@ router.post('/sync/bookings', requireRole('admin'), async (req, res) => {
  * a board, an attention list, a property card and a badge — which is how
  * a cleaner who had accepted a job showed as "No cleaner".
  */
-router.get('/dashboard/today', scopeProperties, async (req, res) => {
+async function todayData(scoped, only = 0) {
   const today = new Date().toISOString().slice(0, 10);
   const since = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
   /**
@@ -293,16 +293,14 @@ router.get('/dashboard/today', scopeProperties, async (req, res) => {
    */
   const horizon = new Date(Date.now() + 31 * 86400000).toISOString().slice(0, 10);
 
-  const scoped = req.accessiblePropertyIds;
   let properties = await getAll(
     scoped === null ? 'SELECT * FROM properties ORDER BY name' : 'SELECT * FROM properties WHERE id = ANY($1) ORDER BY name',
     scoped === null ? [] : [scoped]
   );
   // The property picker on Home. It was drawn and never sent, so choosing
   // The loft changed nothing on the page — the money least of all.
-  const only = Number(req.query.property_id) || 0;
   if (only) properties = properties.filter((p) => p.id === only);
-  if (properties.length === 0) return res.json({ needs: [], upcoming: [], summary: null });
+  if (properties.length === 0) return { needs: [], upcoming: [], summary: null };
   const ids = properties.map((p) => p.id);
 
   const [stays, jobs, issues, blocks, supplies] = await Promise.all([
@@ -399,10 +397,14 @@ router.get('/dashboard/today', scopeProperties, async (req, res) => {
 
   // An extended stay is two bookings in Smoobu and one stay on Home: no
   // departure and arrival in the middle of it, and no clean asked for.
-  res.json(buildToday({
+  return buildToday({
     properties, stays: await require('../services/stay-links').joined(stays), jobs, issues, blocks, supplies, isFree, today, now, holidays,
     healthResults, dismissed, balances,
-  }));
+  });
+}
+
+router.get('/dashboard/today', scopeProperties, async (req, res) => {
+  res.json(await todayData(req.accessiblePropertyIds, Number(req.query.property_id) || 0));
 });
 
 /**
@@ -451,7 +453,15 @@ router.post('/revenue-advice', scopeProperties, async (req, res) => {
   const ids = await adviceProperties(req);
   if (!ids.length) return res.status(404).json({ error: 'No property to advise on' });
   try {
-    res.json({ advice: await revenueAdvice.advise({ propertyIds: ids, question: req.body && req.body.question }) });
+    // What Home already knows about the next few days, for these houses
+    // only. A failure here must not cost the rest of the brief.
+    const only = Number(req.body && req.body.property_id) || 0;
+    const [home, waiting] = await Promise.all([
+      todayData(only ? ids : req.accessiblePropertyIds, only).catch((err) => { console.error('Revenue advice: Home failed —', err.message); return null; }),
+      require('../services/guest-messages').unreadCount(ids).catch(() => null),
+    ]);
+    const nextDays = home ? revenueAdvice.nextDaysFrom(home, waiting) : null;
+    res.json({ advice: await revenueAdvice.advise({ propertyIds: ids, nextDays }) });
   } catch (err) {
     if (err instanceof aiAssist.AiError) return res.status(err.status).json({ error: err.message });
     console.error('Revenue advice failed:', err.message);
