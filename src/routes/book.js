@@ -77,25 +77,42 @@ router.get('/:slug', async (req, res) => {
     const max = Number(p.max_guests) || 4;
     const terms = p.booking_terms ? `<details class="terms"><summary>Booking terms</summary><div>${esc(p.booking_terms).replace(/\n/g, '<br>')}</div></details>
       <label class="check"><input type="checkbox" id="agreed"> I accept the booking terms</label>` : '';
+    // The page wears the website's look: its two typefaces (served by the
+    // website, when one is configured), its ink, line and accent colours.
+    const web = websiteOrigins()[0];
+    const fonts = web ? `
+  @font-face { font-family:"Figtree"; src:url("${web}/fonts/figtree-latin-wght-normal.woff2") format("woff2"); font-weight:300 700; font-display:swap }
+  @font-face { font-family:"Baskervville"; src:url("${web}/fonts/baskervville-latin-400-normal.woff2") format("woff2"); font-weight:400; font-display:swap }` : '';
     const options = (from, to, sel) => Array.from({ length: to - from + 1 }, (_, i) => from + i).map((n) => `<option${n === sel ? ' selected' : ''}>${n}</option>`).join('');
     res.send(page(`Book ${p.name}`, `
-<style>
+<style>${fonts}
+  :root { --ink:#1f2427; --muted:#5c6568; --line:#dcd7cd; --bg:#efece6; --accent:#66797a; --accent-d:#4f6162 }
+  body { font-family:"Figtree",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; font-weight:300 }
+  b, strong { font-weight:500 }
+  .card { border-radius:4px; box-shadow:0 0 0 1px var(--line) }
+  h1 { font-family:"Baskervville",Georgia,"Times New Roman",serif; font-weight:400; font-size:26px; line-height:1.2; margin-bottom:8px }
+  button { font-family:inherit; border-radius:3px; font-size:14px; font-weight:400; letter-spacing:.14em; text-transform:uppercase; transition:background .2s }
+  #pay:hover:not([disabled]) { background:var(--accent-d) }
+  .saving { margin-top:6px; padding-top:8px; border-top:1px solid var(--line); font-size:14px; color:var(--ink) }
   .cal { margin-top:16px } .cal-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px }
-  .cal-head button { width:40px; height:40px; margin:0; background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:50%; font-size:18px }
+  .cal-head button { width:40px; height:40px; margin:0; background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:50%; font-size:18px; letter-spacing:0 }
+  .cal-head b { font-family:"Baskervville",Georgia,serif; font-weight:400; font-size:19px }
   .cal-head button:disabled { opacity:.3 } .grid { display:grid; grid-template-columns:repeat(7,1fr); gap:2px; text-align:center }
   .dow { font-size:12px; color:var(--muted); padding:4px 0 }
-  .d { height:42px; border:0; background:none; border-radius:50%; font-size:15px; color:var(--ink); margin:0; padding:0; width:100%; cursor:pointer }
-  .d.off { color:#C8C8C8; text-decoration:line-through; cursor:default } .d.in { background:#F0F0F0; border-radius:0 }
-  .d.edge { background:var(--ink); color:#fff } .d.empty { cursor:default }
+  .d { height:42px; border:0; background:none; border-radius:3px; font-size:15px; font-weight:400; letter-spacing:0; text-transform:none; color:var(--ink); margin:0; padding:0; width:100%; cursor:pointer }
+  .d:not(.off):not(.empty):not(.edge):hover { background:var(--bg) }
+  .d.off { color:#C2BDB3; text-decoration:line-through; cursor:default } .d.in { background:var(--bg); border-radius:0 }
+  .d.edge { background:var(--accent); color:#fff } .d.empty { cursor:default }
   .guests { display:flex; gap:12px; margin-top:16px } .guests label { flex:1; font-size:13px; color:var(--muted) }
-  select, input[type=text], input[type=email], input[type=tel] { width:100%; height:44px; padding:0 10px; border:1px solid #DDD; border-radius:8px; font-size:16px; background:#fff; color:var(--ink); margin-top:4px }
+  select, input[type=text], input[type=email], input[type=tel] { width:100%; height:44px; padding:0 10px; border:1px solid var(--line); border-radius:3px; font:300 16px "Figtree",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:#fff; color:var(--ink); margin-top:4px }
+  select:focus, input:focus { outline:2px solid var(--accent); outline-offset:1px }
   .field { margin-top:12px; font-size:13px; color:var(--muted) } .two { display:flex; gap:12px } .two > * { flex:1 }
-  .price { margin-top:16px; padding:12px; background:var(--bg); border-radius:10px } .hide { display:none }
+  .price { margin-top:16px; padding:14px 16px; background:var(--bg); border-radius:3px } .hide { display:none }
   .terms { margin-top:12px; font-size:14px } .terms div { padding:8px 0; color:var(--muted) } .check { display:flex; gap:8px; align-items:center; margin-top:8px; font-size:14px }
   button[disabled] { opacity:.4 }
-  .plans { margin-top:12px; display:grid; gap:8px } .plan { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; background:#fff; border:1px solid #DDD; border-radius:10px; font-size:14px; cursor:pointer }
-  .plan input { margin-top:3px } .plan.on { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink) } .plan small { display:block; color:var(--muted) }
-  ${embed ? 'body { background:transparent } main { max-width:520px; padding:4px 4px 12px } .card > h1 { display:none } .cont { display:block; text-align:center; margin-top:12px; font-weight:600; color:var(--ink) }' : ''}
+  .plans { margin-top:12px; display:grid; gap:8px } .plan { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; background:#fff; border:1px solid var(--line); border-radius:3px; font-size:14px; cursor:pointer }
+  .plan input { margin-top:3px } .plan.on { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) } .plan small { display:block; color:var(--muted) }
+  ${embed ? 'body { background:transparent } main { max-width:600px; padding:0 } .card { background:none; box-shadow:none; border-radius:0; padding:24px clamp(16px,5vw,36px) 20px } .card > h1 { display:none } .cont { display:block; text-align:center; margin-top:12px; font-weight:600; color:var(--ink) }' : ''}
 </style>
 <div class="card">
   <h1>${esc(p.name)}</h1>
@@ -165,7 +182,7 @@ router.get('/:slug', async (req, res) => {
   var $ = function (id) { return document.getElementById(id); };
   var iso = function (d) { return d.toISOString().slice(0, 10); };
   var add = function (s, n) { return iso(new Date(Date.parse(s + 'T00:00:00Z') + n * 864e5)); };
-  var rand = function (n) { return 'R' + Math.round(n).toLocaleString('en-ZA'); };
+  var rand = function (n) { return 'R' + Math.round(n).toLocaleString('en-US'); };
   var nice = function (s) { return new Date(s + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }); };
   var longDay = function (s) { return new Date(s + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }); };
   // Half now and the rest later, when the stay is far enough off; else in full.
@@ -220,7 +237,7 @@ router.get('/:slug', async (req, res) => {
           '<div class="row" style="border:0"><span>Total</span><b>' + rand(quote.total) + '</b></div>'
         : '<div class="row" style="border:0"><span>' + stay + '</span><b>' + rand(quote.total) + '</b></div>') +
         (quote.code_error ? '<div class="muted small">' + quote.code_error + '</div>' : '') +
-        (quote.airbnb_total > quote.total ? '<div class="muted small">' + rand(quote.airbnb_total) + ' for the same stay on Airbnb</div>' : '') +
+        (quote.airbnb_total > quote.total ? '<div class="saving">You save <b>' + rand(quote.airbnb_total - quote.total) + '</b> by booking direct <span class="muted">· ' + rand(quote.airbnb_total) + ' for the same stay on Airbnb</span></div>' : '') +
         (d ? '<div class="plans">' +
           '<label class="plan" data-plan="deposit"><input type="radio" name="plan" value="deposit"><span>Pay ' + rand(d.amount) + ' now<small>and ' + rand(d.balance) + ' by ' + longDay(d.due) + '</small></span></label>' +
           '<label class="plan" data-plan="full"><input type="radio" name="plan" value="full"><span>Pay ' + rand(quote.total) + ' now<small>the whole stay, nothing more to pay</small></span></label>' +
