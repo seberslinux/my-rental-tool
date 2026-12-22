@@ -22,6 +22,8 @@ import { UsersPage } from './components/UsersPage';
 import { TodoPage } from './components/TodoPage';
 import { PricingSection, RatesPage } from './components/RatesPage';
 import { DirectBookingPage } from './components/DirectBookingPage';
+import { DirectNew } from './components/DirectNew';
+import { DirectSetup } from './components/DirectSetup';
 import { MoneyPage } from './components/MoneyPage';
 import { BookingsFilter, BookingsView } from './components/BookingsPage';
 import { WebsitePage } from './components/WebsitePage';
@@ -62,6 +64,8 @@ const TAB_PATHS: Record<string, string> = {
   'peers-sales': '/peers/sales',
   'peers-add': '/peers/add',
   direct: '/direct',
+  'direct-new': '/direct/new',
+  'direct-setup': '/direct/setup',
   business: '/business',
   money: '/money',
   website: '/website',
@@ -421,7 +425,7 @@ export function App() {
   const goTo = (tab: string, part = '') => { anchor.current = part; setActiveTab(tab); };
 
   // Those dates are for the visit they were picked for, not the next one.
-  useEffect(() => { if (activeTab !== 'direct') setLinkFor(null); }, [activeTab]);
+  useEffect(() => { if (activeTab !== 'direct-new') setLinkFor(null); }, [activeTab]);
 
   const getPageTitle = () => {
     switch (activeTab) {
@@ -463,6 +467,10 @@ export function App() {
         return 'What to add';
       case 'direct':
         return 'Direct bookings';
+      case 'direct-new':
+        return 'New payment link';
+      case 'direct-setup':
+        return 'Direct setup';
       case 'money':
         return 'Money';
       case 'website':
@@ -531,7 +539,7 @@ export function App() {
   undefined;
   const parent = PARENT[activeTab];
   const back = parent ? {
-    label: parent === 'settings' ? 'Settings' : parent === 'rates' ? 'Pricing' : parent === 'peers' ? 'Competitors' : SECTIONS.find((s) => s.id === parent)?.label || 'Back',
+    label: parent === 'settings' ? 'Settings' : parent === 'rates' ? 'Pricing' : parent === 'peers' ? 'Competitors' : parent === 'direct' ? 'Direct bookings' : SECTIONS.find((s) => s.id === parent)?.label || 'Back',
     onClick: () => setActiveTab(parent),
   } : undefined;
 
@@ -662,7 +670,7 @@ export function App() {
             await loadCalendarData();
             setCleaningVersion((v) => v + 1);
           }}
-          onPaymentLink={(pid, from, to) => { setLinkFor({ propertyId: pid, from, to }); setActiveTab('direct'); }} />
+          onPaymentLink={(pid, from, to) => { setLinkFor({ propertyId: pid, from, to }); setActiveTab('direct-new'); }} />
         }
 
         {activeTab === 'cleaners' && <CleanersPage />}
@@ -697,14 +705,16 @@ export function App() {
             await loadCalendarData();
             setCleaningVersion((v) => v + 1);
           }}
-          onPaymentLink={(pid, from, to) => { setLinkFor({ propertyId: pid, from, to }); setActiveTab('direct'); }} />
+          onPaymentLink={(pid, from, to) => { setLinkFor({ propertyId: pid, from, to }); setActiveTab('direct-new'); }} />
         }
         {activeTab.startsWith('peers') && pricingHouse &&
         <PeersPage house={pricingHouse} section={activeTab as PeersSection} isAdmin={userRole === 'admin'} onNavigate={goTo} />
         }
         {activeTab === 'money' && <MoneyPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
         {activeTab === 'website' && <WebsitePage />}
-        {activeTab === 'direct' && <DirectBookingPage initialPropertyId={linkFor?.propertyId || globalPropertyFilter || undefined} initialDates={linkFor || undefined} isAdmin={userRole === 'admin'} />}
+        {activeTab === 'direct' && <DirectBookingPage isAdmin={userRole === 'admin'} onOpen={goTo} />}
+        {activeTab === 'direct-new' && <DirectNew houses={properties} start={linkFor || { propertyId: globalPropertyFilter }} />}
+        {activeTab === 'direct-setup' && userRole === 'admin' && <DirectSetup />}
         {activeTab === 'messages' &&
         <MessagesPage
           initialBookingId={openMessageId}

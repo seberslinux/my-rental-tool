@@ -13,6 +13,7 @@ export const PARENT: Record<string, string> = {
   cleaners: 'home', todo: 'home', settings: 'home',
   'rates-limits': 'rates', 'rates-nights': 'rates', 'rates-rules': 'rates', 'rates-fees': 'rates',
   'peers-prices': 'peers', 'peers-sales': 'peers', 'peers-add': 'peers',
+  'direct-new': 'direct', 'direct-setup': 'direct',
   rates: 'business', peers: 'business', direct: 'business', website: 'business', money: 'business', analytics: 'business', reviews: 'business',
   properties: 'settings', users: 'settings', smoobu: 'settings',
 };
