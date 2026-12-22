@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { cash, shortDate } from '../components/PricingParts';
 import { apiGet, Unauthorized } from './session';
 
@@ -44,10 +44,16 @@ export const today = () => new Date().toISOString().slice(0, 10);
 export function useLoad<T>(url: string | null) {
   const [data, setData] = useState<T | null>(null);
   const [failed, setFailed] = useState(false);
+  // A slow answer to an earlier question must not replace a newer one.
+  const asked = useRef(0);
   const load = useCallback(async () => {
     if (!url) return;
+    const mine = ++asked.current;
     setFailed(false);
-    try { setData(await apiGet<T>(url)); } catch (e) { if (!(e instanceof Unauthorized)) setFailed(true); }
+    try {
+      const got = await apiGet<T>(url);
+      if (mine === asked.current) setData(got);
+    } catch (e) { if (mine === asked.current && !(e instanceof Unauthorized)) setFailed(true); }
   }, [url]);
   useEffect(() => { load(); }, [load]);
   return { data, setData, failed, load };

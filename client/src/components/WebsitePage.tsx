@@ -1,5 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { apiGet } from '../data/session';
+import React, { useState } from 'react';
+import { useLoad } from '../data/direct';
+import { Copy } from './DirectBookingPage';
+import { Icon } from './Icon';
+import { Group } from './MenuList';
+import { BTN, Chips, Field, INPUT, NOTE, PAGE, Row, Stats, Table, cash, count, date, monthOf } from './PricingParts';
 
 /**
  * Website: who visits scarboroughgetaways.com, where they come from, and
@@ -19,243 +23,195 @@ interface Report {
   days: { day: string; visitors: number }[];
   sources: { source: string; visitors: number; book_clicks: number; bookings: number }[];
   unmatched_bookings: number;
-  pages: { path: string; views: number; visitors: number }[];
-  campaigns: { source: string; campaign: string; visitors: number }[];
-  devices: Group[]; languages: Group[]; countries: Group[];
+  pages: { path: string; views: number }[];
+  campaigns: { source: string; campaign: string; visitors: number; book_clicks: number }[];
+  devices: Kind[]; languages: Kind[]; countries: Kind[];
+  website_url: string | null; booking_base_url: string | null; booking_pages: { path: string; name: string }[];
 }
 /** Visitors of one kind; a null key is a visit from before it was recorded. */
-interface Group { key: string | null; visitors: number; book_clicks: number }
+interface Kind { key: string | null; visitors: number; book_clicks: number }
 
-const CARD = 'bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)]';
-const PERIODS = [7, 30, 90];
+const BLUE = '#3A6EA5';
+const WEBSITE_PAGES: [string, string][] = [['/', 'Home'], ['/the-scarborough-loft/', 'Scarborough Loft'], ['/hill-top-lodge/', 'Hilltop Lodge']];
 const PAGE_NAMES: Record<string, string> = {
-  '/': 'Home',
-  '/the-scarborough-loft/': 'Scarborough Loft',
-  '/hill-top-lodge/': 'Hilltop Lodge',
-  '/book/the-loft': 'Loft booking page',
-  '/book/hill-top-lodge': 'Lodge booking page',
+  ...Object.fromEntries(WEBSITE_PAGES), '/book/the-loft': 'Loft booking page', '/book/hill-top-lodge': 'Lodge booking page',
 };
 const DEVICES: Record<string, string> = { phone: 'Phone', tablet: 'Tablet', desktop: 'Computer' };
+const SHORT: Record<string, string> = { GB: 'UK', US: 'US' };
 const named = (type: 'region' | 'language') => {
   let names: Intl.DisplayNames | null = null;
   try { names = new Intl.DisplayNames(['en'], { type }); } catch { /* an old browser: the code itself */ }
-  return (code: string) => { try { return (names && names.of(code)) || code; } catch { return code; } };
+  return (code: string) => { try { return names?.of(code) || code; } catch { return code; } };
 };
-const countryName = named('region');
-const languageName = named('language');
-const money = (n: number) => `R${Math.round(n).toLocaleString('en-ZA')}`;
-const short = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short' });
-
-function Tile({ label, value, sub }: { label: string; value: string | number; sub?: string }) {
-  return (
-    <div className={`${CARD} px-4 py-3`}>
-      <div className="text-[12px] text-[#717171]">{label}</div>
-      <div className="text-[20px] font-semibold text-[#222222] tabular-nums">{value}</div>
-      {sub && <div className="text-[12px] text-[#717171] mt-0.5">{sub}</div>}
-    </div>);
-}
-
-/** Visitors per day as bars; the busiest day is full height. */
-function Bars({ days }: { days: Report['days'] }) {
-  const top = Math.max(1, ...days.map((d) => d.visitors));
-  return (
-    <div>
-      <div className="flex items-end gap-[2px] h-[96px]" role="img" aria-label="Visitors per day">
-        {days.map((d) =>
-          <div key={d.day} className="flex-1 bg-[#FF385C] rounded-t-[2px] min-h-[2px] opacity-90"
-            style={{ height: `${Math.max(2, (d.visitors / top) * 100)}%` }}
-            title={`${short(d.day)}: ${d.visitors} visitor${d.visitors === 1 ? '' : 's'}`} />
-        )}
-      </div>
-      <div className="flex justify-between text-[11px] text-[#717171] mt-1">
-        <span>{short(days[0].day)}</span><span>{short(days[days.length - 1].day)}</span>
-      </div>
-    </div>);
-}
-
-/**
- * The path to a booking, step by step: how many visitors reached each step,
- * what share of the step before that is, and how many stopped there.
- */
-function Funnel({ t }: { t: Report['totals'] }) {
-  const steps = [
-    { label: 'Visited the website', n: t.visitors },
-    { label: 'Looked at dates', n: t.book_clicks },
-    { label: 'Picked dates and saw a price', n: t.picked_dates },
-    { label: 'Started payment', n: t.started_payment },
-    { label: 'Booked', n: t.bookings },
-  ];
-  const top = Math.max(1, steps[0].n);
-  let worst = -1, worstLost = 0;
-  steps.forEach((s, i) => { if (i > 0) { const lost = steps[i - 1].n - s.n; if (lost > worstLost) { worstLost = lost; worst = i; } } });
-  return (
-    <div className={`${CARD} p-4`}>
-      <div className="text-[14px] font-semibold text-[#222222] mb-1">Where visitors stop</div>
-      <div className="text-[12px] text-[#717171] mb-3">Each step of the way to a booking, and how many went no further.</div>
-      <div className="space-y-2.5">
-        {steps.map((s, i) => {
-          const prev = i > 0 ? steps[i - 1].n : 0;
-          const lost = i > 0 ? Math.max(0, prev - s.n) : 0;
-          return (
-            <div key={s.label}>
-              <div className="flex justify-between text-[14px]">
-                <span className="text-[#222222]">{s.label}</span>
-                <span className="tabular-nums text-[#222222] font-medium">
-                  {s.n}{i > 0 && prev > 0 && <span className="text-[#717171] font-normal"> · {Math.round((s.n / prev) * 100)}% of the step before</span>}
-                </span>
-              </div>
-              <div className="h-[8px] bg-[#F0F0F0] rounded-full mt-1 overflow-hidden">
-                <div className="h-full bg-[#FF385C] rounded-full" style={{ width: `${Math.min(100, (s.n / top) * 100)}%` }} />
-              </div>
-              {i > 0 && lost > 0 &&
-                <div className={`text-[12px] mt-1 ${i === worst ? 'text-[#991B1B] font-medium' : 'text-[#717171]'}`}>
-                  {lost} stopped before this step{i === worst ? ': the biggest drop' : ''}
-                </div>
-              }
-            </div>);
-        })}
-      </div>
-      <p className="text-[12px] text-[#717171] mt-3">
-        {t.enquiries} visitor{t.enquiries === 1 ? '' : 's'} went to WhatsApp or email instead. A booking paid on a different day or device than the visit can make a later step larger than the one before.
-      </p>
-    </div>);
-}
-
-/** Visitors split one way (device, language, country), with how many looked at dates. */
-function Breakdown({ title, groups, name }: { title: string; groups: Group[]; name: (key: string) => string }) {
-  const total = groups.reduce((s, g) => s + g.visitors, 0);
-  return (
-    <div className={`${CARD} p-4`}>
-      <div className="flex justify-between items-baseline mb-2">
-        <div className="text-[14px] font-semibold text-[#222222]">{title}</div>
-        <div className="text-[12px] text-[#717171]">visitors · looked at dates</div>
-      </div>
-      {groups.map((g) =>
-        <div key={g.key ?? 'unknown'} className="flex justify-between py-1.5 border-t border-[#F0F0F0] first:border-0 text-[14px]">
-          <span className={`truncate pr-3 ${g.key ? 'text-[#222222]' : 'text-[#717171]'}`}>{g.key ? name(g.key) : 'Unknown'}</span>
-          <span className="tabular-nums text-[#484848] whitespace-nowrap">
-            {g.visitors} <span className="text-[#717171]">({total ? Math.round((g.visitors / total) * 100) : 0}%)</span> · {g.book_clicks}
-          </span>
-        </div>
-      )}
-    </div>);
-}
+const region = named('region');
+const country = (code: string) => SHORT[code] || region(code);
+const language = named('language');
+const sourceName = (s: string) => (s === 'Direct' ? 'Typed the address' : s);
+const share = (n: number, of: number) => (of ? Math.round((n / of) * 100) : 0);
 
 export function WebsitePage() {
-  const [days, setDays] = useState(30);
-  const [report, setReport] = useState<Report | null>(null);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    setError('');
-    apiGet<Report>(`/api/website-analytics?days=${days}`).then(setReport).catch(() => setError('Could not load the website numbers.'));
-  }, [days]);
-
-  const t = report?.totals;
+  const [days, setDays] = useState<'7' | '30' | '90'>('30');
+  const { data, failed, load } = useLoad<Report>(`/api/website-analytics?days=${days}`);
+  const t = data?.totals;
   return (
-    <div className="px-4 py-4 space-y-4 max-w-[860px] mx-auto">
-      <div className="flex bg-[#F0F0F0] rounded-[10px] p-1">
-        {PERIODS.map((p) =>
-          <button key={p} onClick={() => setDays(p)}
-            className={`flex-1 h-[34px] rounded-[8px] text-[14px] font-medium ${days === p ? 'bg-white shadow-sm text-[#222222]' : 'text-[#717171]'}`}>
-            Last {p} days
-          </button>
-        )}
-      </div>
-
-      {error && <p className="text-[14px] text-[#991B1B]">{error}</p>}
-      {!report && !error && <p className="text-[14px] text-[#717171]">Loading…</p>}
-
-      {report && t &&
+    <div className={PAGE}>
+      <Chips label="Period" className="-mt-1.5 mb-[22px]" options={[['7', '7 days'], ['30', '30 days'], ['90', '90 days']]} value={days} onChange={setDays} />
+      {failed && <div className="flex items-center gap-3 mb-[22px]"><p className={`${NOTE} flex-1`}>Could not read the website’s numbers just now.</p><button type="button" onClick={load} className={BTN}>Try again</button></div>}
+      {!data && !failed && <p role="status" className={NOTE}>Reading the numbers…</p>}
+      {data && t && !failed &&
       <>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <Tile label="Visitors" value={t.visitors} sub={`${t.pageviews} pages viewed`} />
-            <Tile label="Looked at dates" value={t.book_clicks} sub={`${t.picked_dates} picked dates`} />
-            <Tile label="Booked on the website" value={t.bookings} sub={t.bookings ? money(t.booked_value) : undefined} />
-            <Tile label="Visitors who booked" value={t.conversion == null ? '—' : `${t.conversion}%`} sub={`${t.enquiries} WhatsApp or email`} />
-          </div>
-
-          {t.visitors === 0 ?
-        <div className={`${CARD} p-4 text-[14px] text-[#484848]`}>
-              No visits counted in these days yet. Counting starts once the website update is live.
-            </div> :
-        <>
-              <div className={`${CARD} p-4`}>
-                <div className="text-[14px] font-semibold text-[#222222] mb-3">Visitors per day</div>
-                <Bars days={report.days} />
-              </div>
-
-              <Funnel t={t} />
-
-              <div className={`${CARD} p-4`}>
-                <div className="text-[14px] font-semibold text-[#222222] mb-1">Where visitors came from</div>
-                <div className="text-[12px] text-[#717171] mb-2">The site, app or ad link that brought them, from their first page.</div>
-                <table className="w-full text-[14px]">
-                  <thead>
-                    <tr className="text-[12px] text-[#717171] text-left">
-                      <th className="font-normal py-1">Source</th>
-                      <th className="font-normal py-1 text-right">Visitors</th>
-                      <th className="font-normal py-1 text-right">Looked at dates</th>
-                      <th className="font-normal py-1 text-right">Booked</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.sources.map((s) =>
-                  <tr key={s.source} className="border-t border-[#F0F0F0]">
-                        <td className="py-2 text-[#222222]">{s.source}</td>
-                        <td className="py-2 text-right tabular-nums">{s.visitors}</td>
-                        <td className="py-2 text-right tabular-nums">{s.book_clicks}</td>
-                        <td className={`py-2 text-right tabular-nums ${s.bookings ? 'font-semibold text-[#008A05]' : ''}`}>{s.bookings}</td>
-                      </tr>
-                  )}
-                  </tbody>
-                </table>
-                {report.unmatched_bookings > 0 &&
-              <p className="text-[12px] text-[#717171] mt-2">
-                    {report.unmatched_bookings} website booking{report.unmatched_bookings === 1 ? '' : 's'} came from a visit we didn't see, for example a link opened on another device.
-                  </p>
-              }
-              </div>
-
-              <div className="grid md:grid-cols-2 gap-4">
-                <div className={`${CARD} p-4`}>
-                  <div className="text-[14px] font-semibold text-[#222222] mb-2">Top pages</div>
-                  {report.pages.map((p) =>
-                <div key={p.path} className="flex justify-between py-1.5 border-t border-[#F0F0F0] first:border-0 text-[14px]">
-                      <span className="text-[#222222] truncate pr-3">{PAGE_NAMES[p.path] || p.path}</span>
-                      <span className="tabular-nums text-[#484848] whitespace-nowrap">{p.views} views</span>
-                    </div>
-                )}
-                </div>
-                <div className={`${CARD} p-4`}>
-                  <div className="text-[14px] font-semibold text-[#222222] mb-2">Campaigns</div>
-                  {report.campaigns.length === 0 ?
-                <p className="text-[13px] text-[#717171]">
-                      None yet. Add <span className="font-mono text-[12px]">?utm_source=instagram&amp;utm_campaign=summer</span> to a link in a post or ad to see it here.
-                    </p> :
-                report.campaigns.map((c) =>
-                <div key={`${c.source}-${c.campaign}`} className="flex justify-between py-1.5 border-t border-[#F0F0F0] first:border-0 text-[14px]">
-                      <span className="text-[#222222] truncate pr-3">{c.campaign} <span className="text-[#717171]">· {c.source}</span></span>
-                      <span className="tabular-nums text-[#484848]">{c.visitors}</span>
-                    </div>
-                )}
-                </div>
-              </div>
-
-              <div className="grid md:grid-cols-3 gap-4">
-                <Breakdown title="Device" groups={report.devices} name={(k) => DEVICES[k] || k} />
-                <Breakdown title="Country" groups={report.countries} name={countryName} />
-                <Breakdown title="Language" groups={report.languages} name={languageName} />
-              </div>
-              <p className="text-[12px] text-[#717171]">
-                Country is where the visitor's network is registered, which can differ from where they are. Visits from before device, country and language were recorded show as Unknown.
-              </p>
-            </>
+          <Group title="Visitors" right={t.pageviews ? `${count(t.pageviews, 'page')} viewed` : undefined}>
+            <Stats items={[{ value: String(t.visitors), label: t.visitors === 1 ? 'visitor' : 'visitors' }, { value: String(t.book_clicks), label: 'looked at dates' }, { value: String(t.bookings), label: 'booked' }]} />
+            {t.visitors === 0 && t.bookings === 0 ?
+          <Row title="No visits in these days" lines={['Try a longer period.']} /> :
+          <Row title={!t.bookings ? 'No bookings on the website' : t.conversion == null ? `${count(t.bookings, 'booking')}` : `${t.conversion >= 5 ? Math.round(t.conversion) : t.conversion}% of visitors booked`}
+          lines={[`${t.bookings ? `Worth ${cash(t.booked_value)}. ` : ''}${t.enquiries ? `${t.enquiries} chose WhatsApp or email.` : 'Nobody chose WhatsApp or email.'}`]} />}
+            {t.visitors > 0 && <div className="px-4 py-3.5"><DayBars days={data.days} /></div>}
+          </Group>
+          {t.visitors > 0 && <Steps t={t} />}
+          {(data.sources.length > 0 || data.unmatched_bookings > 0) &&
+        <Group title="Where they came from" note={data.unmatched_bookings > 0 ? 'Not known: they booked from a visit the app could not match, for example on another device.' : undefined}>
+              <Table cols="1.6fr 1fr 1fr 1fr" head={['', 'Visitors', 'Looked', 'Booked']} rows={[
+          ...data.sources.map((s) => ({ key: s.source, cells: [sourceName(s.source), s.visitors, s.book_clicks, s.bookings] })),
+          ...(data.unmatched_bookings > 0 ? [{ key: ' unknown', cells: ['Not known', '–', '–', data.unmatched_bookings] }] : [])]} />
+            </Group>
         }
-          <p className="text-[12px] text-[#717171]">
-            Counted by the app itself, without cookies. A visitor counts once a day. Bots are left out.
-          </p>
+          <Ads d={data} />
+          {data.pages.length > 0 &&
+        <Group title="Top pages">
+              {data.pages.map((p) => <Row key={p.path} title={PAGE_NAMES[p.path] || data.booking_pages.find((b) => b.path === p.path)?.name || <span className="break-all">{p.path}</span>} right={count(p.views, 'view')} />)}
+            </Group>
+        }
+          {t.visitors > 0 &&
+        <Group title="Who visits" note="Counted without cookies. Each visitor counts once a day.">
+              <Who title="Country" kinds={data.countries} name={country} note="Where the visitor’s network is registered, which can differ from where they are." />
+              <Who title="Device" kinds={data.devices} name={(k) => DEVICES[k] || k} />
+              <Who title="Language" kinds={data.languages} name={language} />
+            </Group>
+        }
         </>
       }
     </div>);
+
+}
+
+/** Visitors a day. Seven days name each day; longer periods only some. */
+function DayBars({ days }: { days: Report['days'] }) {
+  const W = 326, step = W / days.length, bar = step * 0.64;
+  const top = Math.max(1, ...days.map((d) => d.visitors));
+  const every = Math.ceil(days.length / 7);
+  const from = monthOf(days[0].day), to = monthOf(days[days.length - 1].day);
+  const best = days.reduce((a, b) => (b.visitors > a.visitors ? b : a));
+  return (
+    <>
+      <svg role="img" aria-label={`Visitors a day. Most on ${date(best.day)}: ${best.visitors}`} width="100%" viewBox={`0 0 ${W} 92`} className="block">
+        <path d={`M0 70H${W}`} stroke="#D5D5D5" />
+        {days.map((d, i) => {
+          const h = d.visitors / top * 64;
+          const x = i * step + step / 2;
+          return (
+            <g key={d.day}>
+              <title>{`${date(d.day)}: ${count(d.visitors, 'visitor')}`}</title>
+              <rect x={i * step} y={0} width={step} height={92} fill="transparent" />
+              {h > 0 && <rect x={x - bar / 2} y={70 - h} width={bar} height={h} fill={BLUE} />}
+              {(days.length - 1 - i) % every === 0 && <text x={Math.min(Math.max(x, 7), W - 7)} y={86} textAnchor="middle" fontSize={11} fill="#5F5F5F">{Number(d.day.slice(8))}</text>}
+            </g>);
+
+        })}
+      </svg>
+      <p className="mt-1.5 text-[12px] leading-4 text-[#666666]">Visitors a day, {from === to ? from : `${from} to ${to}`}</p>
+    </>);
+
+}
+
+/** The way to a booking, step by step, and where most people stop. */
+function Steps({ t }: { t: Report['totals'] }) {
+  const steps: [string, number][] = [['Visited the website', t.visitors], ['Looked at dates', t.book_clicks], ['Picked dates, saw a price', t.picked_dates], ['Started payment', t.started_payment], ['Booked', t.bookings]];
+  const lost = steps.map(([, n], i) => (i ? steps[i - 1][1] - n : 0));
+  const worst = Math.max(...lost);
+  // Someone who books on another day or device is not in the steps before, so a later one can be larger.
+  const uneven = lost.some((n) => n < 0);
+  return (
+    <Group title="Where people stop" note={uneven ? 'A step can be larger than the one before when someone books on another day or device.' : undefined}>
+      <div className="px-4 py-3.5 flex flex-col gap-3">
+        {steps.map(([label, n], i) => {
+          const before = i ? steps[i - 1][1] : 0;
+          return (
+            <div key={label}>
+              <div className="flex justify-between gap-3 text-[14px] leading-[18px] text-[#222222]">
+                <span>{label}</span>
+                <span className="font-semibold whitespace-nowrap tabular-nums">{n}{before > 0 && n <= before && <span className="font-normal text-[#666666]"> {share(n, before)}% went on</span>}</span>
+              </div>
+              <span className="block h-2.5 rounded-[5px] bg-[#F0F0F0] mt-[5px] overflow-hidden"><span className="block h-2.5 rounded-[5px]" style={{ background: BLUE, width: `${Math.min(100, share(n, t.visitors))}%` }} /></span>
+              {i > 0 && worst > 0 && lost.indexOf(worst) === i && <p className="mt-1 text-[12px] leading-4 text-[#8A4B08]">Biggest drop: {worst} left here</p>}
+            </div>);
+
+        })}
+      </div>
+    </Group>);
+
+}
+
+const PLACES: [string, string][] = [['instagram', 'Instagram'], ['facebook', 'Facebook'], ['google', 'Google'], ['whatsapp', 'WhatsApp'], ['email', 'Email'], ['qr', 'Printed code'], ['other', 'Somewhere else']];
+
+/** Links with a name in them, so each ad or post is counted apart. */
+function Ads({ d }: { d: Report }) {
+  const [making, setMaking] = useState(false);
+  const pages = [
+  ...(d.website_url ? WEBSITE_PAGES.map(([path, name]) => ({ name, url: d.website_url!.replace(/\/$/, '') + path })) : []),
+  ...d.booking_pages.map((p) => ({ name: PAGE_NAMES[p.path] || p.name, url: (d.booking_base_url || window.location.origin) + p.path }))];
+  const [page, setPage] = useState('');
+  const [place, setPlace] = useState('instagram');
+  const [other, setOther] = useState('');
+  const [name, setName] = useState('');
+  const source = place === 'other' ? other.trim() : place;
+  const target = page || pages[0]?.url || '';
+  const link = target && source && name.trim() ? `${target}?utm_source=${encodeURIComponent(source)}&utm_campaign=${encodeURIComponent(name.trim())}` : '';
+  const some = d.campaigns.length > 0;
+  return (
+    <Group title="Ads and posts">
+      {some && <Table cols="1.6fr 1fr 1fr" head={['', 'Visitors', 'Looked']} rows={d.campaigns.map((c) => ({ key: `${c.source} ${c.campaign}`, cells: [<>{c.campaign}<span className="block text-[12px] leading-4 text-[#666666]">{sourceName(c.source)}</span></>, c.visitors, c.book_clicks] }))} />}
+      <Row
+        icon={<span className="w-8 h-8 rounded-full bg-[#F0F0F0] text-[#5A5A5A] flex items-center justify-center shrink-0"><Icon name="link" size={17} /></span>}
+        title={some ? 'Add another ad or post' : 'No tagged links yet'} lines={['Make a link for each ad or post to see which one brings guests.']}>
+        <div className="pl-11">
+          {!making ? <button type="button" disabled={!pages.length} onClick={() => setMaking(true)} className={BTN}>Make a link</button> :
+          <div className="flex flex-col gap-3">
+              <Field label="Page to open"><select value={target} onChange={(e) => setPage(e.target.value)} className={INPUT}>{pages.map((p) => <option key={p.url} value={p.url}>{p.name}</option>)}</select></Field>
+              <Field label="Where you post it"><select value={place} onChange={(e) => setPlace(e.target.value)} className={INPUT}>{PLACES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Field>
+              {place === 'other' && <Field label="Which place"><input value={other} maxLength={60} onChange={(e) => setOther(e.target.value)} className={INPUT} /></Field>}
+              <Field label="Name of the ad or post"><input value={name} maxLength={100} placeholder="Summer photo" onChange={(e) => setName(e.target.value)} className={INPUT} /></Field>
+              {link && <p className={`${NOTE} break-all`}>{link}</p>}
+              <div className="flex flex-wrap gap-2">
+                {link && <Copy text={link}>Copy link</Copy>}
+                <button type="button" onClick={() => setMaking(false)} className={BTN}>Close</button>
+              </div>
+            </div>
+          }
+        </div>
+      </Row>
+    </Group>);
+
+}
+
+/** Visitors split one way: the largest on one line, all of them when opened. */
+function Who({ title, kinds, name, note }: { title: string; kinds: Kind[]; name: (key: string) => string; note?: string }) {
+  const [open, setOpen] = useState(false);
+  const total = kinds.reduce((s, k) => s + k.visitors, 0);
+  const label = (k: Kind) => (k.key ? name(k.key) : 'Not known');
+  const line = kinds.slice(0, 4).map((k, i) => {
+    const l = label(k);
+    return `${i && (title === 'Device' || !k.key) ? l.toLowerCase() : l} ${share(k.visitors, total)}%`;
+  }).join(', ');
+  return (
+    <div>
+      <Row title={title} lines={[line]} onClick={() => setOpen(!open)} expanded={open} />
+      {open &&
+      <div className="pb-2">
+          <Table cols="1.6fr 1fr 1fr" head={['', 'Visitors', 'Looked']} rows={kinds.map((k) => ({ key: k.key || ' none', cells: [label(k), k.visitors, k.book_clicks] }))} />
+          {note && <p className={`${NOTE} px-4 pt-1 pb-1`}>{note}</p>}
+        </div>
+      }
+    </div>);
+
 }
