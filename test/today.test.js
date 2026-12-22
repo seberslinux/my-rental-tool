@@ -592,3 +592,23 @@ test('the Today line does not call an unanswered job cover', () => {
   assert.match(line('confirmed'), /Svisi cleaning$/);
   assert.match(line('completed'), /Svisi has cleaned$/);
 });
+
+test('an arrival is only without a clean when nobody was sent, not when nobody ticked it off', () => {
+  const property = { id: 1, name: 'Lodge', check_out_time: '10:00' };
+  const stays = [
+    { smoobu_id: 1, property_id: 1, status: 'confirmed', guest_name: 'A', check_in: '2026-08-01', check_out: '2026-08-06' },
+    { smoobu_id: 2, property_id: 1, status: 'confirmed', guest_name: 'B', check_in: '2026-08-12', check_out: '2026-08-14' },
+  ];
+  const arrival = (jobs) => buildToday({ properties: [property], stays, jobs, today: '2026-08-10' }).upcoming.find((b) => b.kind === 'in');
+  assert.equal(arrival([]).no_clean, true);
+  assert.equal(arrival([{ id: 1, property_id: 1, cleaner_id: 9, cleaner_name: 'Jane', status: 'pending', cleaning_date: '2026-08-06' }]).no_clean, false);
+});
+
+test('an open fault is on the next arrival at that house, and only that one', () => {
+  const property = { id: 1, name: 'Lodge' };
+  const stay = (id, a, b) => ({ smoobu_id: id, property_id: 1, status: 'confirmed', guest_name: 'G', check_in: a, check_out: b });
+  const out = buildToday({ properties: [property], today: '2026-08-10', issues: [{ id: 5, property_id: 1, title: 'Leak' }],
+    stays: [stay(1, '2026-08-11', '2026-08-13'), stay(2, '2026-08-13', '2026-08-16')] });
+  assert.deepEqual(out.upcoming.filter((b) => b.kind === 'in').map((b) => b.faults), [['Leak'], undefined]);
+  assert.equal(out.house.faults[0].property, 'Lodge');
+});

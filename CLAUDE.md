@@ -52,6 +52,10 @@ points at the **production** database — issuing an invitation, tapping
 "Start cleaning" or saving a property there changes real rows, and a new
 migration applies itself to production the moment the server boots.
 
+Guest messages, rates and similar places are sample data too: every
+Smoobu call is replaced (`scripts/local-sandbox.js`), so replies and price
+changes stay on this machine.
+
 `npm run local:seed` reseeds without restarting; `npm run local:reset`
 wipes the database and starts over. The seed refuses to run against a
 non-local `DATABASE_URL`.

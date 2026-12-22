@@ -155,14 +155,17 @@ function suggestions({ sales, leaders = [], ownPrices = [], ownOpen = new Set(),
     if (!ours) continue;
     const mine = askOf(ours);
     const theirs = median(ss.map(soldOf));
+    // Which week, and how much of it is still ours to sell, for Home.
+    let open = 0;
+    for (let i = 0; i < 7; i++) if (ownOpen.has(addDays(week, i))) open++;
     if (theirs >= mine * 1.1) {
       out.push({
-        kind: 'price_up', basis, theirs, yours: mine,
+        kind: 'price_up', week, open, basis, theirs, yours: mine,
         text: `Competitors sold the week of ${fmt(week)} at about ${money(theirs)} a night; you ask ${money(mine)} (${basis}). There is room to raise it.`,
       });
     } else if (mine >= theirs * 1.25) {
       out.push({
-        kind: 'price_down', basis, theirs, yours: mine,
+        kind: 'price_down', week, open, basis, theirs, yours: mine,
         text: `You ask ${money(mine)} for the week of ${fmt(week)}; competitors sold it at about ${money(theirs)} (${basis}). If your nights there do not move, come down.`,
       });
     }

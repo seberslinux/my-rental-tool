@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { Booking, properties, formatTotal, stayStatus, holidaysDuring , cleanForBooking } from '../data/properties';
 import { fmtParty } from '../data/format';
 import { ChecklistEditor } from './ChecklistEditor';
+import { ConversationView } from './Conversation';
 import { ExtendStay, CancelBooking } from './BookingChanges';
 
 /** What the host can choose as where a guest came from; matches the server's list. */
@@ -129,8 +130,10 @@ interface BookingDetailSheetProps {
    * next screen has nothing left to guess.
    */
   onRequestCleaner?: (date: string, propertyId: number, reason: 'checkout' | 'checkin' | 'other') => void;
-  /** Open this guest's conversation. */
+  /** Open this guest's conversation on the Messages page. */
   onMessageGuest?: (smoobuId: number) => void;
+  /** A reply was sent from here, so this guest is no longer waiting. */
+  onReplied?: () => void;
 }
 
 /**
@@ -142,7 +145,7 @@ interface BookingDetailSheetProps {
  * its title and left most of the panel empty, so from `sm` up it becomes a
  * centred dialog of readable width.
  */
-export function BookingDetailSheet({ booking, onClose, onRequestCleaner, onMessageGuest, onBookingChanged }: BookingDetailSheetProps) {
+export function BookingDetailSheet({ booking, onClose, onRequestCleaner, onMessageGuest, onReplied, onBookingChanged }: BookingDetailSheetProps) {
   // Extras asked for on this stay alone.
   const [editingExtras, setEditingExtras] = useState(false);
   // Escape closes it — on a laptop the click target is far from the pointer.
@@ -268,6 +271,20 @@ export function BookingDetailSheet({ booking, onClose, onRequestCleaner, onMessa
             </div>
           </div>
 
+          {/* What was said, before the details: it is usually why somebody
+              opened the booking. A block has nobody to write to. */}
+          {!isBlocked &&
+          <div className="mb-4">
+              <div className="flex items-baseline justify-between pb-2">
+                <h3 className="text-[14px] font-semibold text-[#222222]">Messages</h3>
+                {onMessageGuest &&
+              <button onClick={() => onMessageGuest(booking.smoobuId)} className="text-[13px] font-semibold text-[#717171]">Open in Messages</button>
+              }
+              </div>
+              <ConversationView key={booking.smoobuId} bookingId={booking.smoobuId} embedded onReplied={onReplied} />
+            </div>
+          }
+
           {/* "Status: Airbnb" answered the wrong question — Airbnb is who
               sold the stay, not what is happening to it. Two rows now. */}
           <Row label="Status" value={stayStatus(booking)} />
@@ -330,17 +347,7 @@ export function BookingDetailSheet({ booking, onClose, onRequestCleaner, onMessa
               `deductions` and `netPayout` come from the server's
               calcDeductions — the same function behind the dashboard KPIs
               and the analytics page. Nothing is recomputed in the client. */}
-          {/* Straight to the conversation with this guest. A block has
-              nobody to write to. */}
           {!isBlocked && <GuestContact booking={booking} />}
-
-          {!isBlocked && onMessageGuest &&
-          <button
-            onClick={() => onMessageGuest(booking.smoobuId)}
-            className="mt-5 w-full h-[44px] rounded-[10px] border border-[#DDDDDD] text-[14px] font-semibold text-[#222222] flex items-center justify-center gap-2">
-              Message {booking.name.split(' ')[0]}
-            </button>
-          }
 
           {/* Staying on. Any guest's stay, while it has not ended: the
               extra nights are a direct booking whatever the channel. Keyed

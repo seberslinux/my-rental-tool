@@ -42,7 +42,11 @@ const when = (iso: string) => {
   return d.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short' });
 };
 
-export function RevenueAdvice({ propertyId = 0 }: {propertyId?: number;}) {
+export function RevenueAdvice({ propertyId = 0, folded = false }: {
+  propertyId?: number;
+  /** Inside the "Still to sell" card on Home: just the button until opened. */
+  folded?: boolean;
+}) {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [advice, setAdvice] = useState<Advice | null>(null);
   const [busy, setBusy] = useState(false);
@@ -83,14 +87,16 @@ export function RevenueAdvice({ propertyId = 0 }: {propertyId?: number;}) {
   if (available === null || (!available && !advice)) return null;
 
   const parts = advice ? sections(advice.text) : [];
-  const shown = open ? parts : parts.slice(0, 3);
+  const shown = open ? parts : parts.slice(0, folded ? 0 : 3);
 
   return (
-    <div className="mb-6">
+    <div className={folded ? '' : 'mb-6'}>
+      {!folded &&
       <div className="text-[12px] font-semibold uppercase tracking-[0.5px] text-[#B0B0B0] pb-2">
         Earning more
       </div>
-      <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] px-4 py-3">
+      }
+      <div className={folded ? 'px-4 py-3 border-t border-[#F0F0F0]' : 'bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] px-4 py-3'}>
         {advice ?
         <>
             {shown.map((s, i) =>
@@ -104,18 +110,18 @@ export function RevenueAdvice({ propertyId = 0 }: {propertyId?: number;}) {
             )}
               </div>
           )}
-            {parts.length > 3 &&
+            {(folded ? parts.length > 0 : parts.length > 3) &&
           <button onClick={() => setOpen((v) => !v)}
           className="mt-2 flex items-center gap-1 text-[13px] font-semibold text-[#717171]">
-                {open ? 'Show less' : 'Prices and month by month'}
+                {open ? 'Show less' : folded ? `Claude's advice, ${when(advice.at)}` : 'Prices and month by month'}
                 <ChevronDown className={`w-3.5 h-3.5 ${open ? 'rotate-180' : ''}`} />
               </button>
           }
-            <p className="mt-2 text-[12px] text-[#B0B0B0]">
+            {(open || !folded) && <p className="mt-2 text-[12px] text-[#717171]">
               Claude, {when(advice.at)}, from your bookings, rates and the competitors on Airbnb. Advice only: nothing was changed.
-            </p>
+            </p>}
           </> :
-
+        folded ? null :
         <p className="text-[14px] text-[#222222] leading-snug">
             Claude's brief: what needs doing or answering in the next three days, whether you are booked enough
             against the competitors, the other house and last year, any dip or holiday in the next four months,
@@ -124,14 +130,14 @@ export function RevenueAdvice({ propertyId = 0 }: {propertyId?: number;}) {
         }
 
         {available &&
-        <div className="mt-3 pt-3 border-t border-[#F0F0F0]">
+        <div className={folded ? (advice ? 'mt-3' : '') : 'mt-3 pt-3 border-t border-[#F0F0F0]'}>
             <div className="flex items-center gap-3">
               <button
               onClick={ask}
               disabled={busy}
               className="flex items-center gap-1.5 h-[38px] px-4 rounded-[8px] bg-[#222222] text-white text-[14px] font-semibold disabled:opacity-60">
                 {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                {busy ? 'Claude is reading the figures…' : advice ? 'Run again' : 'Run the brief'}
+                {busy ? 'Claude is reading the figures…' : folded ? (advice ? 'Ask Claude again' : 'Ask Claude how to fill them') : advice ? 'Run again' : 'Run the brief'}
               </button>
               {busy && <span className="text-[12px] text-[#717171]">This takes about a minute.</span>}
             </div>

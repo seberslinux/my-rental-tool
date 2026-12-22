@@ -1330,6 +1330,22 @@ async function runMigrations() {
     )
   `);
 
+  // Claude's few sentences on Home, one a day per set of properties
+  // (src/services/home-summary.js), with the figures it was shown.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS home_summaries (
+      scope TEXT PRIMARY KEY,
+      day TEXT NOT NULL,
+      headline TEXT NOT NULL,
+      body TEXT NOT NULL,
+      facts JSONB,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      seen_at TIMESTAMPTZ
+    )
+  `);
+  // The last message the host said needs no answer.
+  await pool.query(`ALTER TABLE guest_message_state ADD COLUMN IF NOT EXISTS settled_message_id BIGINT`);
+
   // The next-booking offer Smoobu's automated messages insert: one row,
   // the shared code behind it and what each house was last sent.
   await pool.query(`

@@ -38,27 +38,10 @@ const { syncRates } = require('../services/rate-sync');
 // than growing its own, so a booking cannot be worth one number here and
 // another in a report.
 const { calcDeductions } = require('../services/analytics-calc');
-const { BOOKING_FEE_SQL } = require('../services/channel-fees');
+const { FEE_COLUMNS } = require('../services/channel-fees');
 const { recent: recentNotifications } = require('../services/notify');
 const { STILL_ON_SQL } = require('../services/job-life');
 
-/**
- * calcDeductions' input contract, as SQL.
- *
- * It reads per-property, per-platform commission, bank-charge and VAT
- * rates off the booking row, so every query feeding it must join the same
- * columns. Spelling them out per query meant a new fee column reached some
- * callers and not others — the deductions would then silently differ
- * between two screens showing the same booking.
- */
-const FEE_COLUMNS = `
-  p.vat_rate                 AS property_vat_rate,
-  p.commission_airbnb        AS prop_commission_airbnb,
-  p.commission_booking       AS prop_commission_booking,
-  p.commission_vrbo          AS prop_commission_vrbo,
-  p.bank_charge_airbnb, p.bank_charge_booking, p.bank_charge_vrbo,
-  p.vat_airbnb, p.vat_booking, p.vat_vrbo,
-  ${BOOKING_FEE_SQL}`;
 
 // Sync properties — uses the requesting user's API key (or env var fallback)
 router.post('/sync/properties', requireRole('admin'), async (req, res) => {

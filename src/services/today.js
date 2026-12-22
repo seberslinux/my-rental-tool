@@ -587,7 +587,39 @@ function buildToday({
   for (const n of shown) n.later = n.sortAt > soonDays;
   board.sort((a, b) => a.sortAt - b.sortAt || (a.kind === 'out' ? -1 : 1));
 
+  // A fault still open belongs beside the arrival it could spoil: the
+  // first one at each house, not every one after it.
+  const told = new Set();
+  for (const b of board) {
+    if (b.kind !== 'in' || told.has(b.property_id)) continue;
+    told.add(b.property_id);
+    b.faults = issues.filter((i) => i.property_id === b.property_id).map((i) => i.title);
+  }
+  /**
+   * An arrival with no clean arranged since the last guests left.
+   *
+   * Asked of the plan, not of the ticks. Somebody who was sent and did
+   * not mark the job done has most likely cleaned, and saying otherwise
+   * every time is how a warning stops being believed.
+   */
+  for (const b of board) {
+    if (b.kind !== 'in' || !needs.some((n) => n.key === `notclean:${b.smoobu_id}`)) continue;
+    const left = stays.filter((s) => s.property_id === b.property_id && s.status === 'confirmed' && ymd(s.check_out) <= b.date)
+      .map((s) => ymd(s.check_out)).sort().pop() || '';
+    b.no_clean = !jobs.some((j) => j.property_id === b.property_id && j.cleaner_id && !['declined', 'cancelled'].includes(j.status) &&
+      ymd(j.cleaning_date) >= left && ymd(j.cleaning_date) <= b.date);
+  }
+  const cleans = jobs.filter((j) => {
+    const n = daysOut(j.cleaning_date, day);
+    return n >= 0 && n <= horizonDays && j.cleaner_id && !j.completed_at && !['declined', 'cancelled', 'completed'].includes(j.status);
+  });
+
   return {
+    house: {
+      cleans: cleans.length,
+      cleans_until: cleans.map((j) => ymd(j.cleaning_date)).sort().pop() || null,
+      faults: issues.map((i) => ({ id: i.id, title: i.title, property: propertyName(i.property_id) })),
+    },
     summary: summarise({ board, needs: shown, money, balances, propertyName, day, soonDays }),
     needs: shown,
     money,

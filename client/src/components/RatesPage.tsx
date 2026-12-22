@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, Check, RefreshCw, Send, Save } from 'lucide-react';
 import { apiGet, Unauthorized } from '../data/session';
+import { ChannelHealthCard } from './ChannelHealthCard';
 import { AutoPricing } from './AutoPricing';
 import { ChannelFees } from './ChannelFees';
 
@@ -341,6 +342,7 @@ export function RatesPage({ initialPropertyId = 0 }: {
         }
 
         {propertyId > 0 && <AutoPricing propertyId={propertyId} />}
+        {propertyId > 0 && <ChannelHealthCard propertyId={propertyId} />}
 
         {/* 1. What a night is worth. */}
         <div className={SECTION}>What a night is worth</div>

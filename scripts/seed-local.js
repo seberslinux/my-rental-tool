@@ -110,6 +110,9 @@ async function seedProperties(ownerId) {
 
 async function seedBookings([hilltop, loft]) {
   await pool.query('DELETE FROM bookings WHERE smoobu_id >= 990000');
+  // What was answered or hidden on Home, so the sample guests wait again.
+  await pool.query('DELETE FROM guest_message_state WHERE booking_smoobu_id >= 990000');
+  await pool.query("DELETE FROM dismissed_needs WHERE key LIKE 'short:%' OR key LIKE 'price:%'");
   // An extension tried in the sandbox would otherwise outlive its booking
   // and leave the stay it extended refusing to be extended again.
   await pool.query('DELETE FROM booking_extensions WHERE parent_smoobu_id >= 990000 OR extension_smoobu_id >= 990000');
@@ -142,7 +145,30 @@ async function seedBookings([hilltop, loft]) {
       platform: 'Booking.com', price: 8400, commission: 1260, adults: 3, children: 1, country: 'DE' },
     { id: 990009, p: loft, guest: 'Sarah Lombard', from: 30, to: 35,
       platform: 'Direct booking', price: 14000, commission: 0, adults: 2, children: 0, country: 'ZA' },
+
+    // Each leaves a single night before it that nobody can book, because
+    // the minimum stay is two: what "Worth changing" on Home is about.
+    { id: 990010, p: hilltop, guest: 'Lena Vogt', from: 4, to: 8,
+      platform: 'Airbnb', price: 10400, commission: 1870, adults: 4, children: 0, country: 'DE' },
+    { id: 990011, p: loft, guest: 'Pieter Maree', from: 10, to: 13,
+      platform: 'Booking.com', price: 9300, commission: 1395, adults: 2, children: 0, country: 'ZA' },
   ];
+
+  // Two years of ordinary stays, so this year has a last year to be
+  // compared with, and the coming months were booked by now last year too.
+  let id = 991000;
+  for (const [p, nightly, every] of [[hilltop, 2500, 9], [loft, 2900, 8]]) {
+    for (let from = -720; from < -30; from += every) {
+      const nights = 3 + (Math.abs(from) % 3);
+      rows.push({ id: id++, p, guest: 'Past Guest', from, to: from + nights, booked: from - 45,
+        platform: from % 2 ? 'Airbnb' : 'Booking.com', price: nightly * nights, commission: Math.round(nightly * nights * 0.16),
+        adults: 2, children: 0, country: 'ZA' });
+    }
+    for (const from of [40, 47, 56, 64, 85]) {
+      rows.push({ id: id++, p, guest: 'Future Guest', from, to: from + 5, booked: -10,
+        platform: 'Airbnb', price: nightly * 5, commission: nightly, adults: 2, children: 0, country: 'GB' });
+    }
+  }
 
   for (const b of rows) {
     const nights = b.to - b.from;
@@ -154,7 +180,7 @@ async function seedBookings([hilltop, loft]) {
        VALUES ($1,$2,$3,$4,$5,$6,$7,'confirmed',$8,$9,$10,'ZAR',$11,$12,$13,$14)`,
       [b.id, b.p, b.guest, day(b.from), day(b.to), b.platform, b.price,
        b.adults, b.children, b.commission, nights,
-       nights > 0 ? Math.round(b.price / nights) : 0, b.country, day(b.from - 30)]
+       nights > 0 ? Math.round(b.price / nights) : 0, b.country, day(b.booked ?? b.from - 30)]
     );
   }
   return rows.length;
@@ -174,6 +200,34 @@ async function seedRates([hilltop, loft]) {
         // A couple of closed days so the struck-through state is visible.
         [id, date, weekend ? Math.round(base * 1.3) : base, i === 20 || i === 21 ? 0 : 1]
       );
+    }
+  }
+}
+
+/** A few similar places on Airbnb, so there is something to compare with. */
+async function seedPeers([hilltop, loft]) {
+  await pool.query("DELETE FROM peer_listings WHERE airbnb_id LIKE 'local-%'");
+  await pool.query('DELETE FROM peer_runs');
+  await pool.query("INSERT INTO peer_runs (started_at, finished_at, listings_ok) VALUES (NOW() - INTERVAL '20 days', NOW(), 10)");
+  for (const [pid, ask] of [[hilltop, 3900], [loft, 3300]]) {
+    for (let k = 0; k < 5; k++) {
+      const own = k === 0;
+      const listing = (await pool.query(
+        'INSERT INTO peer_listings (airbnb_id, name, property_id, is_own, is_benchmark) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+        [`local-${pid}-${k}`, own ? 'Our listing' : ['Seaside Cottage', 'Dune House', 'Milkwood', 'Kelp Cabin'][k - 1], pid, own, k === 1]
+      )).rows[0].id;
+      const busy = own ? (await pool.query("SELECT check_in, check_out FROM bookings WHERE property_id = $1 AND status = 'confirmed'", [pid])).rows : [];
+      for (let i = 0; i < 125; i++) {
+        const d = day(i);
+        const taken = own ? busy.some((b) => b.check_in <= d && d < b.check_out) : (i * 7 + k * 3) % 10 < (i < 45 ? 7 : 5);
+        await pool.query('INSERT INTO peer_calendar (listing_id, date, available, min_nights) VALUES ($1,$2,$3,2)', [listing, d, !taken]);
+      }
+      for (const i of [24, 72]) {
+        const nightly = own ? ask : Math.round(ask * (0.66 + k * 0.02));
+        await pool.query("INSERT INTO peer_prices (listing_id, check_in, nights, kind, nightly, total) VALUES ($1,$2,2,'weekday',$3,$4)", [listing, day(i), nightly, nightly * 2]);
+        await pool.query("INSERT INTO peer_price_history (listing_id, check_in, nights, kind, guests, currency, nightly, total) VALUES ($1,$2,2,'weekday',2,'ZAR',$3,$4)", [listing, day(i), nightly, nightly * 2]);
+        if (!own) await pool.query("INSERT INTO peer_stays (listing_id, check_in, check_out, nights, kind, lead_days, nightly) VALUES ($1,$2,$3,2,'booking',$4,$5)", [listing, day(i), day(i + 2), i, nightly]);
+      }
     }
   }
 }
@@ -283,6 +337,7 @@ async function seedCleaners([hilltop, loft]) {
   const properties = await seedProperties(users.admin);
   const bookings = await seedBookings(properties);
   await seedRates(properties);
+  await seedPeers(properties);
   await seedCleaners(properties);
 
   console.log('');
