@@ -113,3 +113,11 @@ test('only an admin may read or set the offer', async () => {
   await agent.get('/api/payment-links/return-offer').expect(403);
   await agent.post('/api/payment-links/return-offer').send({ percent: 10 }).expect(403);
 });
+
+test('line breaks in the text never glue the link to the next word', () => {
+  const { render } = require('../../src/services/return-offer');
+  const out = render('Come back:\n{link}\nThe link applies {code}.', {
+    percent: 10, code: 'WELCOME-AB12', link: 'https://book.example.test/book/the-loft?code=WELCOME-AB12', house: 'Scarborough Loft',
+  });
+  assert.equal(out, 'Come back: https://book.example.test/book/the-loft?code=WELCOME-AB12 The link applies WELCOME-AB12.');
+});
