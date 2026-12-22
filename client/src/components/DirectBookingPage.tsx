@@ -204,6 +204,7 @@ interface Code {
  */
 interface ReturnOffer {
   placeholder: string;
+  parts?: { link: string; code: string };
   default_text: string;
   offer: { percent: number; text: string; updated_at: string; code: { code: string; uses: number; max_uses: number; expires_on: string; usable: boolean } | null } | null;
   houses: { property_id: number; name: string; in_smoobu: boolean; message: string | null }[];
@@ -246,6 +247,13 @@ function ReturnOfferSection() {
           whose template contains <b className="font-mono text-[#222222]">{data.placeholder}</b>; add that to the after-checkout or review template in Smoobu once.
           Nothing is sent from here.
         </div>
+        {data.parts && (
+          <div className="text-[12px] text-[#717171]">
+            To word the offer in the Smoobu template yourself, with your own line breaks, use{' '}
+            <b className="font-mono text-[#222222]">{data.parts.link}</b> for the booking link and{' '}
+            <b className="font-mono text-[#222222]">{data.parts.code}</b> for the code.
+          </div>
+        )}
         <div className="flex gap-2 items-start flex-wrap">
           <div className="w-[90px]">
             <label className={LABEL}>Discount %</label>
