@@ -246,21 +246,22 @@ export function ConversationView({ bookingId, onBack, embedded = false, onReplie
             {m.at && <span className="text-[11px] text-[#B0B0B0] mt-0.5 px-1 tabular-nums">{stamp(m.at)}</span>}
           </div>
         )}
-        <div ref={endRef} />
       </div>
 
+      {/* bottom-0: the page's own padding already clears the menu, and a
+          sticky offset is counted from inside that padding. */}
       {(!embedded || convo) &&
-      <div className={embedded ? 'px-3 pb-3' : 'sticky bottom-[64px] lg:bottom-0 bg-white border-t border-[#EBEBEB] px-3 py-2.5'}>
+      <div className={embedded ? 'px-3 pb-3' : 'sticky bottom-0 bg-white border-t border-[#EBEBEB] px-3 py-2.5'}>
         {error && <p className="text-[12px] text-[#991B1B] mb-1.5 px-1">{error}</p>}
         <div className="flex items-end gap-2 lg:max-w-[860px]">
           <textarea
             ref={boxRef}
             value={draft}
             onChange={(e) => { setDraft(e.target.value); if (error) setError(''); }}
-            placeholder={convo?.ai ? 'Write a reply, or a few words for Claude to draft' : 'Write a reply'}
+            placeholder={convo?.ai ? 'Write a reply or notes' : 'Write a reply'}
             rows={1}
             maxLength={2000}
-            className="flex-1 resize-none rounded-[18px] border border-[#DDDDDD] px-3.5 py-2 text-[14px] leading-snug max-h-[240px]" />
+            className="flex-1 resize-none rounded-[18px] border border-[#DDDDDD] px-3.5 py-[7px] text-[16px] lg:text-[14px] leading-snug max-h-[240px]" />
           {convo?.ai &&
           <button
             onClick={draftWithClaude}
@@ -286,6 +287,8 @@ export function ConversationView({ bookingId, onBack, embedded = false, onReplie
         </p>
       </div>
       }
+      {/* After the reply box, so the last message ends above it; the margin is the menu. */}
+      <div ref={endRef} className="scroll-mb-[64px]" />
     </div>);
 
 }
