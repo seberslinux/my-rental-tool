@@ -211,6 +211,44 @@ async function markRead(bookingSmoobuId, throughId, propertyId = null) {
   );
 }
 
+/**
+ * Whether a guest's last message wants an answer.
+ *
+ * "Thank you, see you soon!" does not, and listing it as waiting is how a
+ * list stops being read. A question, a request or a problem always does,
+ * thanks or no thanks; anything unclear counts as waiting, because a
+ * missed question costs more than a line too many.
+ */
+const ASKS = /\?|\b(please|need|problem|issue|broken|leak(s|ing)?|not working|(does|is|do)n['’]?t|help (us|me)|can (you|we|i)|could (you|we|i)|let (us|me) know|bitte|brauche[n]?|kaputt|defekt|funktioniert|können|kannst|könnte[n]?)\b/i;
+const CLOSES = /\b(thank(s| you)|thx|cheers|perfect|great|lovely|wonderful|awesome|noted|ok(ay)?|will do|see you|looking forward|danke|dankie|vielen dank|perfekt|super|alles klar|bis (bald|dann|morgen)|wir freuen uns)\b|^[^\p{L}\p{N}]+$/iu;
+function wantsAnswer(text) {
+  const t = String(text || '').trim();
+  if (!t) return true; // a photo or file: somebody should look
+  if (ASKS.test(t)) return true;
+  return !(t.length <= 160 && CLOSES.test(t));
+}
+
+/** Out of a thread list: the guests waiting, longest wait first. */
+async function waitingForAnswer(list, { now = Date.now(), days = 14 } = {}) {
+  const since = new Date(now - days * 864e5).toISOString().slice(0, 10);
+  const rows = await getAll('SELECT booking_smoobu_id, settled_message_id FROM guest_message_state WHERE settled_message_id IS NOT NULL');
+  const settled = new Map(rows.map((r) => [Number(r.booking_smoobu_id), Number(r.settled_message_id)]));
+  return list
+    .filter((t) => t.latest.from === 'guest' && String(t.latest.at || '') >= since)
+    .filter((t) => !(settled.get(t.booking_id) >= t.latest.id))
+    .filter((t) => wantsAnswer(t.latest.text))
+    .sort((a, b) => String(a.latest.at).localeCompare(String(b.latest.at)));
+}
+
+/** The host says this message needs no answer. The next one starts afresh. */
+async function settle(bookingSmoobuId, messageId, propertyId) {
+  await run(
+    `INSERT INTO guest_message_state (booking_smoobu_id, property_id, settled_message_id) VALUES ($1, $2, $3)
+     ON CONFLICT (booking_smoobu_id) DO UPDATE SET settled_message_id = EXCLUDED.settled_message_id`,
+    [bookingSmoobuId, propertyId, messageId]
+  );
+}
+
 /** How many conversations are waiting, for the tab badge. */
 async function unreadCount(propertyIds = null) {
   const rows = await getAll(
@@ -224,5 +262,6 @@ async function unreadCount(propertyIds = null) {
 
 module.exports = {
   conversation, threads, recordGuestMessage, markRead, unreadCount,
+  waitingForAnswer, wantsAnswer, settle,
   normaliseMessage, textOf, stripHtml, isUnread, latestFrom,
 };

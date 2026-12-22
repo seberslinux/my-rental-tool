@@ -143,6 +143,7 @@ function buildApp({
   app.use('/api/inventory', require('./routes/inventory'));
   app.use('/api/settings', require('./routes/settings'));
   app.use('/api/health', require('./routes/health'));
+  app.use('/api/home', require('./routes/home'));
   app.use('/api/messages', require('./routes/messages'));
   app.use('/api/auto-message-texts', require('./routes/auto-message-texts'));
   app.use('/api/peers', require('./routes/peers'));

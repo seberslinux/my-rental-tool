@@ -44,7 +44,7 @@ const LOOK: Record<PropertyRow['status'], {label: string;tone: string;Icon: any;
 const pretty = (d: string | null) =>
 d ? new Date(d + 'T00:00:00').toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
 
-const rand = (n?: number) => (n == null ? '' : `R ${Math.round(n).toLocaleString('en-ZA')}`);
+const rand = (n?: number) => (n == null ? '' : `R${Math.round(n).toLocaleString('en-US')}`);
 
 /**
  * Who is there, and what it is worth.
@@ -72,8 +72,7 @@ function cleanLine(r: PropertyRow): string | null {
   // Only worth saying when it is not already obvious from the state.
   if (!r.cleaner || r.status === 'ready' || r.status === 'cleaning') return null;
   if (!r.cleaner.name) return `Clean on ${pretty(r.cleaner.date)} · nobody assigned yet`;
-  const answer = r.cleaner.status === 'pending' ? ' · not answered yet' : '';
-  return `Clean on ${pretty(r.cleaner.date)} · ${r.cleaner.name}${answer}`;
+  return `Clean on ${pretty(r.cleaner.date)} · ${r.cleaner.name}`;
 }
 
 export function PropertyRows({
@@ -142,7 +141,7 @@ export function PropertyRows({
 
   return (
     <div className="mb-6">
-      <div className="text-[12px] font-semibold uppercase tracking-[0.5px] text-[#B0B0B0] pb-2">
+      <div className="text-[12px] font-semibold uppercase tracking-[0.5px] text-[#8A8A8A] pb-2">
         Your properties
       </div>
       <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] overflow-hidden">
@@ -170,7 +169,7 @@ export function PropertyRows({
                   <div className="text-[13px] text-[#717171] leading-snug">{stayLine(r)}</div>
                   {cleanLine(r) &&
               <div className={`text-[13px] leading-snug ${
-              r.cleaner && (!r.cleaner.name || r.cleaner.status === 'pending') ? 'text-[#B45309]' : 'text-[#717171]'}`}>
+              r.cleaner && !r.cleaner.name ? 'text-[#B45309]' : 'text-[#717171]'}`}>
                       {cleanLine(r)}
                     </div>
               }

@@ -409,4 +409,17 @@ cron.schedule('0 7 * * *', async () => {
   }
 });
 
+/**
+ * 06:30 daily (04:30 UTC): the summary on Home, ready before breakfast,
+ * for whoever has opened Home in the past week.
+ */
+cron.schedule('30 4 * * *', async () => {
+  try {
+    const n = await require('../services/home-summary').writeForToday();
+    if (n) console.log(`Home summary: ${n} written.`);
+  } catch (err) {
+    console.error(`Home summary cron error: ${err.message}`);
+  }
+});
+
 console.log('Cron jobs scheduled (SAST/UTC+2).');

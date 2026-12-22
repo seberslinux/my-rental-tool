@@ -582,10 +582,14 @@ export function App() {
           onNavigate={setActiveTab}
           onNeedsChange={setNeedsCount}
           propertyId={globalPropertyFilter}
+          onOpenRates={(id) => { setRatesProperty(id); setActiveTab('rates'); }}
           onOpenBooking={(smoobuId) => {
             // The sheet sits above every tab, so Home can open it in place.
             const hit = bookings.find((b) => b.smoobuId === smoobuId);
-            if (hit) setSelectedBooking(hit);
+            if (hit) return setSelectedBooking(hit);
+            // Not among the stays loaded here: the conversation still is.
+            setOpenMessageId(smoobuId);
+            setActiveTab('messages');
           }}
           onGoToDay={(pid, date) => {
             // Straight to the day the item is about, with the sheet open.
@@ -779,6 +783,7 @@ export function App() {
           setCleaningVersion((v) => v + 1);
           setDashboardVersion((v) => v + 1);
         }}
+        onReplied={() => setDashboardVersion((v) => v + 1)}
         onMessageGuest={(smoobuId) => {
           setSelectedBooking(null);
           setOpenMessageId(smoobuId);
