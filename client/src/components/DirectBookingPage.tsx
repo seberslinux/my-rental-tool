@@ -355,13 +355,13 @@ function CodesSection({ houses }: { houses: { slug: string; name: string }[] }) 
   );
 }
 
-export function DirectBookingPage({ initialPropertyId, isAdmin = false }: { initialPropertyId?: number; isAdmin?: boolean }) {
+export function DirectBookingPage({ initialPropertyId, initialDates, isAdmin = false }: { initialPropertyId?: number; initialDates?: { from: string; to: string }; isAdmin?: boolean }) {
   const [properties, setProperties] = useState<{ id: number; name: string }[]>([]);
   const [links, setLinks] = useState<Link[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [website, setWebsite] = useState<Website[]>([]);
   const [form, setForm] = useState({
-    property_id: initialPropertyId || 0, check_in: addDays(todayIso(), 7), check_out: addDays(todayIso(), 9),
+    property_id: initialPropertyId || 0, check_in: initialDates?.from || addDays(todayIso(), 7), check_out: initialDates?.to || addDays(todayIso(), 9),
     adults: '2', children: '0', first_name: '', last_name: '', email: '', phone: '', note: '', hours: '48',
   });
   const [quote, setQuote] = useState<Quote | null>(null);

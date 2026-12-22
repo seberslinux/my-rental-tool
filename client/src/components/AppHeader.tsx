@@ -20,8 +20,12 @@ interface AppHeaderProps {
    */
   onOpenNotifications?: () => void;
   syncedLabel?: string;
+  /** Title and buttons only: the calendar needs the height. */
+  compact?: boolean;
+  /** A page's own choice, under the title. */
+  children?: React.ReactNode;
 }
-export function AppHeader({ title, propertyFilter, onRefresh, hasNotifications, onOpenNotifications, syncedLabel }: AppHeaderProps) {
+export function AppHeader({ title, propertyFilter, onRefresh, hasNotifications, onOpenNotifications, syncedLabel, compact = false, children }: AppHeaderProps) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const handleRefresh = async () => {
     if (isRefreshing) return;
@@ -60,7 +64,7 @@ export function AppHeader({ title, propertyFilter, onRefresh, hasNotifications, 
           </button>
         </div>
       </div>
-      {propertyFilter && (
+      {propertyFilter && !compact && (
         <div className="mt-2 relative">
           <select
             value={propertyFilter.selected}
@@ -74,10 +78,11 @@ export function AppHeader({ title, propertyFilter, onRefresh, hasNotifications, 
           <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#717171] pointer-events-none" strokeWidth={2} />
         </div>
       )}
-      <div className="text-[13px] text-[#B0B0B0] mt-1 flex items-center gap-1">
+      {children && <div className="mt-2.5">{children}</div>}
+      {!compact && <div className="text-[13px] text-[#B0B0B0] mt-1 flex items-center gap-1">
         <span className="w-[5px] h-[5px] rounded-full bg-[#00A699]"></span>
         {syncedLabel || 'Not synced yet'}
-      </div>
+      </div>}
     </div>);
 
 }

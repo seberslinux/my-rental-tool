@@ -1,7 +1,5 @@
-import React, { useMemo, useState, useEffect, useCallback } from 'react';
-import { CalendarHeader } from './components/CalendarHeader';
-import { MonthCalendar } from './components/MonthCalendar';
-import { TimelineView } from './components/TimelineView';
+import React, { useState, useEffect, useCallback } from 'react';
+import { CalendarPage, View as CalendarView } from './components/CalendarPage';
 import { TabBar } from './components/TabBar';
 import { TopNav } from './components/TopNav';
 import { BookingDetailSheet } from './components/BookingDetailSheet';
@@ -22,7 +20,7 @@ import { TodoPage } from './components/TodoPage';
 import { RatesPage } from './components/RatesPage';
 import { DirectBookingPage } from './components/DirectBookingPage';
 import { MoneyPage } from './components/MoneyPage';
-import { BookingsPage } from './components/BookingsPage';
+import { BookingsFilter, BookingsView } from './components/BookingsPage';
 import { WebsitePage } from './components/WebsitePage';
 import { MessagesPage } from './components/MessagesPage';
 
@@ -96,7 +94,6 @@ const bookingIdForPath = (pathname: string): number | null => {
 };
 import { SmoobuConnectionPage } from './components/SmoobuConnectionPage';
 import { CleaningDaySheet } from './components/CleaningDaySheet';
-import { UserX, UserCheck, TriangleAlert, Check } from 'lucide-react';
 import { properties, bookings, Booking, loadCalendarData, cleaningDays, loadCleaningDays, dateKey } from './data/properties';
 import { loadDashboardData, setPropertyFilter, setOnDataChanged, lastSyncedAt } from './data/dashboard';
 import { setUnauthorizedHandler } from './data/session';
@@ -109,7 +106,7 @@ import { resyncPush } from './data/push';
 
 // Tabs that scope their content to a single property. The Calendar has its
 // own property picker in CalendarHeader; More has nothing to scope.
-const SHOWS_PROPERTY_FILTER = new Set(['home', 'analytics', 'messages', 'peers']);
+const SHOWS_PROPERTY_FILTER = new Set(['home', 'calendar', 'analytics', 'messages', 'peers']);
 
 /**
  * The window the cleaning picture is loaded over.
@@ -132,7 +129,6 @@ export function App() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [unread, setUnread] = useState(0);
   // School-term bands: off until asked for.
-  const [showSchoolHolidays, setShowSchoolHolidays] = useState(false);
 
   /**
    * One answer to an expired session, registered once.
@@ -159,11 +155,13 @@ export function App() {
     return m ? decodeURIComponent(m[1]) : null;
   });
   const [userRole, setUserRole] = useState<string>('');
+  // Nights picked on the calendar, for a payment link.
+  const [linkFor, setLinkFor] = useState<{ propertyId: number; from: string; to: string } | null>(null);
   const [pickedDay, setPickedDay] = useState<string | null>(null);
   // Set when the day sheet was opened from a bar, which already says
   // which property it is about.
   const [pickedFor, setPickedFor] = useState<{propertyId: number;reason: 'checkout' | 'checkin' | 'other';} | null>(null);
-  const [cleaningVersion, setCleaningVersion] = useState(0);
+  const [, setCleaningVersion] = useState(0);
   const [authChecked, setAuthChecked] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
   const [activeTab, setActiveTab] = useState(() =>
@@ -182,9 +180,9 @@ export function App() {
     () => bookingIdForPath(window.location.pathname)
   );
   // Calendar state (existing)
-  const [mode, setMode] = useState<'single' | 'multi'>('single');
   const [propertyId, setPropertyId] = useState<number>(0);
-  const [channelFilter, setChannelFilter] = useState<string>('all');
+  const [calendarView, setCalendarView] = useState<CalendarView>('days');
+  const [bookingsView, setBookingsView] = useState<BookingsView>('upcoming');
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   // Property filter lives in the top nav and applies across pages, so
   // switching tabs keeps the selection.
@@ -346,22 +344,6 @@ export function App() {
     loadCleaningDays(...cleaningRange()).then(() => setCleaningVersion((v) => v + 1));
   }, [isLoggedIn, userRole, dashboardVersion]);
 
-  // Filter bookings based on channel — use dataLoaded as dep to re-compute after fetch.
-  // cleaningVersion is bumped after every later reload (a rate saved, a
-  // stay extended or cancelled); without it a new booking only showed
-  // on the grid after a page refresh.
-  const filteredBookings = useMemo(() => {
-    if (!dataLoaded) return [];
-    let filtered = bookings;
-    if (channelFilter !== 'all') {
-      filtered = filtered.filter((b) => b.type === channelFilter);
-    }
-    return filtered;
-  }, [channelFilter, dataLoaded, cleaningVersion]);
-  // For single mode, filter by property as well
-  const singleModeBookings = useMemo(() => {
-    return filteredBookings.filter((b) => b.propId === propertyId);
-  }, [filteredBookings, propertyId]);
   /**
    * Keep the address bar on the screen you are looking at.
    *
@@ -405,8 +387,13 @@ export function App() {
     setPendingBookingId(null);
   }, [pendingBookingId, dataLoaded]);
 
+  // Those dates are for the visit they were picked for, not the next one.
+  useEffect(() => { if (activeTab !== 'direct') setLinkFor(null); }, [activeTab]);
+
   const getPageTitle = () => {
     switch (activeTab) {
+      case 'calendar':
+        return 'Calendar';
       case 'home':
         return 'My Rentals';
       case 'cleaners':
@@ -429,8 +416,6 @@ export function App() {
         return 'Direct bookings';
       case 'money':
         return 'Money';
-      case 'bookings':
-        return 'Bookings';
       case 'website':
         return 'Website';
       case 'messages':
@@ -544,18 +529,6 @@ export function App() {
           if (!res.ok) return setSyncFailed(true);
           await loadData();
         }} />
-      {activeTab === 'calendar' ?
-      <CalendarHeader
-        mode={mode}
-        setMode={setMode}
-        propertyId={propertyId}
-        setPropertyId={setPropertyId}
-        channelFilter={channelFilter}
-        setChannelFilter={setChannelFilter}
-        showSchoolHolidays={showSchoolHolidays}
-        setShowSchoolHolidays={setShowSchoolHolidays} /> :
-
-
       <AppHeader
         title={getPageTitle()}
         propertyFilter={SHOWS_PROPERTY_FILTER.has(activeTab) ? {
@@ -571,8 +544,10 @@ export function App() {
         }}
         hasNotifications={unread > 0}
         onOpenNotifications={() => setShowNotifications(true)}
-        syncedLabel={syncedLabel} />
-      }
+        compact={activeTab === 'calendar'}
+        syncedLabel={syncedLabel}>
+        {activeTab === 'calendar' && calendarView === 'bookings' && <BookingsFilter view={bookingsView} onChange={setBookingsView} />}
+      </AppHeader>
 
       <main className="flex-1 overflow-y-auto overflow-x-hidden pb-[64px] lg:pb-0">
         <div className="mx-auto w-full max-w-[1280px]">
@@ -601,93 +576,30 @@ export function App() {
           }} />
         }
 
-        {activeTab === 'calendar' && (
-        mode === 'single' ?
-        <>
-        {/* Gaps at the properties you are not looking at.
-            The grid is one property at a time, so a checkout with nobody
-            on it at the other one is invisible — I only found the 10 Aug
-            one by switching. The data covers every property already; this
-            is the only thing that was missing. */}
-        {(() => {
-          const elsewhere = Object.entries(cleaningDays).
-          filter(([date]) => date >= dateKey(new Date())).
-          flatMap(([date, day]) =>
-          (day.unmet || []).
-          filter((u) => u.property_id !== propertyId).
-          map((u) => ({ date, ...u }))).
-          sort((a, b) => a.date.localeCompare(b.date));
-          if (elsewhere.length === 0) return null;
-
-          const first = elsewhere[0];
-          return (
-            <button
-              onClick={() => setPropertyId(first.property_id)}
-              className="w-full mb-2 flex items-center gap-2 text-left px-3 py-2 rounded-[8px] border border-[#F0C36D] bg-[#FFFBEB] text-[13px] text-[#92400E]">
-              <UserX className="w-4 h-4 shrink-0" strokeWidth={2.25} />
-              <span className="flex-1 min-w-0">
-                {elsewhere.length === 1 ?
-                `${first.property_name} checks out on ${new Date(first.date + 'T00:00:00').toLocaleDateString('en-ZA', { day: 'numeric', month: 'short' })} with no cleaner` :
-                `${elsewhere.length} checkouts at other properties have no cleaner`}
-              </span>
-              <span className="shrink-0 font-semibold underline underline-offset-2">
-                Show {first.property_name}
-              </span>
-            </button>);
-
-        })()}
-
-        {/* A key, for the same reason the cleaner's calendar has one: a
-            mark you have to decode is a mark you ignore. */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 pb-2 text-[12px] text-[#717171]">
-          <span className="flex items-center gap-1.5">
-            <span className="flex items-center rounded-[4px] px-1 py-0.5 bg-[#FCEBEB] text-[#A32D2D]">
-              <UserX className="w-3.5 h-3.5" strokeWidth={2.25} />
-            </span>
-            Checks out, no cleaner
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="flex items-center rounded-[4px] px-1 py-0.5 bg-[#FAEEDA] text-[#854F0B]">
-              <TriangleAlert className="w-3.5 h-3.5" strokeWidth={2.25} />
-            </span>
-            Cleaner no longer available
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="flex items-center rounded-[4px] px-1 py-0.5 bg-[#EAF4F0] text-[#0F6E56]">
-              <Check className="w-3.5 h-3.5" strokeWidth={3} />
-            </span>
-            Confirmed
-          </span>
-          <span className="flex items-center gap-1.5">
-            <UserCheck className="w-3.5 h-3.5 text-[#717171]" strokeWidth={2.25} />
-            Asked, no answer yet
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-[5px] h-[5px] rounded-full bg-[#C9A227]" />
-            Public holiday
-          </span>
-          <span>Tap a day to send someone</span>
-        </div>
-        <MonthCalendar
-          propertyId={propertyId}
-          bookings={singleModeBookings}
-          onBookingClick={setSelectedBooking}
-          cleaningDays={cleaningDays}
-          showSchoolHolidays={showSchoolHolidays}
-          onDayClick={(d) => { setPickedFor(null); setPickedDay(dateKey(d)); }} />
-        </> :
-
-
-        <TimelineView
+        {activeTab === 'calendar' && dataLoaded &&
+        <CalendarPage
+          view={calendarView}
+          onView={setCalendarView}
+          bookingsView={bookingsView}
+          onBookingsView={setBookingsView}
           properties={properties}
-          bookings={filteredBookings}
-          onBookingClick={setSelectedBooking}
+          bookings={bookings}
+          propertyId={globalPropertyFilter}
+          onPropertyChange={(id) => { setGlobalPropertyFilter(id); setPropertyFilter(id); }}
           cleaningDays={cleaningDays}
-          onDayClick={(d, propId) => {
-            setPickedFor({ propertyId: propId, reason: 'checkout' });
-            setPickedDay(dateKey(d));
-          }} />)
-
+          onBookingClick={setSelectedBooking}
+          onOpenBooking={(smoobuId) => {
+            const hit = bookings.find((b) => b.smoobuId === smoobuId);
+            if (hit) return setSelectedBooking(hit);
+            setOpenMessageId(smoobuId);
+            setActiveTab('messages');
+          }}
+          onDayClick={(iso, pid) => { setPropertyId(pid); setPickedFor(null); setPickedDay(iso); }}
+          onChanged={async () => {
+            await loadCalendarData();
+            setCleaningVersion((v) => v + 1);
+          }}
+          onPaymentLink={(pid, from, to) => { setLinkFor({ propertyId: pid, from, to }); setActiveTab('direct'); }} />
         }
 
         {activeTab === 'cleaners' && <CleanersPage />}
@@ -701,15 +613,7 @@ export function App() {
         {activeTab === 'rates' && <RatesPage initialPropertyId={ratesProperty} />}
         {activeTab === 'money' && <MoneyPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
         {activeTab === 'website' && <WebsitePage />}
-        {activeTab === 'bookings' &&
-        <BookingsPage
-          propertyId={globalPropertyFilter}
-          onOpenBooking={(smoobuId) => {
-            const hit = bookings.find((b) => b.smoobuId === smoobuId);
-            if (hit) setSelectedBooking(hit);
-          }} />
-        }
-        {activeTab === 'direct' && <DirectBookingPage initialPropertyId={globalPropertyFilter || undefined} isAdmin={userRole === 'admin'} />}
+        {activeTab === 'direct' && <DirectBookingPage initialPropertyId={linkFor?.propertyId || globalPropertyFilter || undefined} initialDates={linkFor || undefined} isAdmin={userRole === 'admin'} />}
         {activeTab === 'peers' && <PeersPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
         {activeTab === 'messages' &&
         <MessagesPage
@@ -718,7 +622,11 @@ export function App() {
           propertyId={globalPropertyFilter} />
         }
         {activeTab === 'smoobu' && <SmoobuConnectionPage isAdmin={userRole === 'admin'} />}
-        {activeTab === 'more' && <MorePage onNavigate={setActiveTab} isAdmin={userRole === 'admin'} onLogout={() => { setIsLoggedIn(false); setDataLoaded(false); }} />}
+        {activeTab === 'more' && <MorePage onNavigate={(tab) => {
+          // Bookings live in the calendar: one list, wherever you open it.
+          if (tab === 'bookings') { setCalendarView('bookings'); return setActiveTab('calendar'); }
+          setActiveTab(tab);
+        }} isAdmin={userRole === 'admin'} onLogout={() => { setIsLoggedIn(false); setDataLoaded(false); }} />}
         </div>
       </main>
 
@@ -771,7 +679,7 @@ export function App() {
       {/* Home opens bookings too — a property row and a "coming up" row
           are both about a stay. The sheet was drawn on the calendar only,
           so tapping one on Home did nothing visible at all. */}
-      {(activeTab === 'calendar' || activeTab === 'home' || activeTab === 'bookings') &&
+      {(activeTab === 'calendar' || activeTab === 'home') &&
       <BookingDetailSheet
         booking={selectedBooking}
         onClose={() => setSelectedBooking(null)}

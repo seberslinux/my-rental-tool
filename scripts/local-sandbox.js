@@ -14,6 +14,8 @@ if (!/localhost|127\.0\.0\.1|host\.docker\.internal/.test(url)) {
   process.exit(1);
 }
 
+// Not a key: the routes only ask whether there is one before they call.
+process.env.SMOOBU_API_KEY = 'local-sandbox';
 require('node-cron').schedule = () => ({ start() {}, stop() {} });
 
 const smoobu = require('../src/services/smoobu');
@@ -76,4 +78,10 @@ smoobu.setRatesForDates = async (apartment, dates, price, key, minStay) => {
   console.log(`Sandbox: Smoobu would set ${dates.join(', ')} to R${price}${minStay ? `, minimum stay ${minStay}` : ''}.`);
   return { ok: true };
 };
+let block = 1;
+smoobu.blockDates = async (apartment, from, to) => {
+  console.log(`Sandbox: Smoobu would close ${from} to ${to}.`);
+  return { id: 900000 + block++ };
+};
+smoobu.unblockDates = async () => ({ ok: true });
 console.log('Sandbox: no Smoobu, no schedules. Nothing leaves this machine.');

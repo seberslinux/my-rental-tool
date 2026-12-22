@@ -38,6 +38,11 @@ export function BookingBar({ booking, style, onClick, label, plain, cleanState }
           bar: 'bg-[#003580]/55 text-white',
           icon: 'bg-[#003580] text-white'
         };
+      case 'vrbo':
+        return {
+          bar: 'bg-[#1668E3]/55 text-white',
+          icon: 'bg-[#1668E3] text-white font-extrabold text-[9px]'
+        };
       case 'direct':
         return {
           bar: 'bg-[#717171]/40 text-white',
@@ -74,6 +79,8 @@ export function BookingBar({ booking, style, onClick, label, plain, cleanState }
             <circle cx="2.655" cy="2.67" r=".367" />
           </svg>);
 
+      case 'vrbo':
+        return 'V';
       case 'direct':
         return 'D';
       case 'blocked':

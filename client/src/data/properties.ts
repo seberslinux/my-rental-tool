@@ -6,7 +6,7 @@ export interface Property {
   checkInTime: string; // e.g. '15:00'
 }
 
-export type ChannelType = 'airbnb' | 'bcom' | 'direct' | 'blocked';
+export type ChannelType = 'airbnb' | 'bcom' | 'vrbo' | 'direct' | 'blocked';
 
 export interface Booking {
   id: string;
@@ -130,6 +130,8 @@ function mapPlatform(platform: string): ChannelType {
   if (p.includes('direct')) return 'direct';
   if (p.includes('blocked') || p.includes('block') || p.includes('maintenance')) return 'blocked';
   if (p.includes('airbnb')) return 'airbnb';
+  // Vrbo came out as a direct booking, commission and all.
+  if (/vrbo|homeaway|fewo/.test(p)) return 'vrbo';
   if (p.includes('booking') || p.includes('bcom')) return 'bcom';
   return 'direct';
 }
@@ -460,4 +462,11 @@ export function isDateInBooking(date: Date, booking: Booking): boolean {
 
 export function isDateCovered(date: Date, propId: number): boolean {
   return bookings.some((b) => b.propId === propId && isDateInBooking(date, b));
+}
+
+/** "Hill Top Lodge" is "Lodge" where room is short, unless two houses end alike. */
+export function shortHouse(name: string, all: { name: string }[]): string {
+  const last = (n: string) => n.trim().split(/\s+/).pop() || n;
+  const word = last(name);
+  return all.filter((o) => last(o.name).toLowerCase() === word.toLowerCase()).length > 1 ? name : word[0].toUpperCase() + word.slice(1);
 }
