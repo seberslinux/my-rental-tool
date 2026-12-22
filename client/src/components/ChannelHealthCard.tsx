@@ -1,237 +1,99 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, AlertTriangle, Check, RefreshCw, ArrowRight, X } from 'lucide-react';
 import { apiGet, Unauthorized } from '../data/session';
+import { Icon } from './Icon';
+import { Group } from './MenuList';
+import { Amount, BTN, BTN_MAIN, Field, Row, Said, cash, date, send } from './PricingParts';
 
 /**
- * Whether the settings nobody looks at are still right.
+ * Whether guests can book: how far ahead the house is on sale, and whether
+ * any price is outside the two you set.
  *
- * Three settings cost real money last year and each was found by
- * somebody auditing by hand, months late: a block-after-booking rule
- * worth about R60k, a base price that sold Booking.com nights at R113,
- * and one room that reached thirty days ahead while the other had a
- * year. This is the card that would have said so the next morning.
- *
- * ## Why it does not fetch Smoobu
- *
- * It reads the stored answer from the 06:00 run. A card that checked on
- * every load would cost two Smoobu calls per page view, be slow on a
- * good day and blank on a bad one — and the question it answers does
- * not change between now and the next run. "Check now" is there for
- * when somebody has just changed something.
- *
- * ## Why "not checked yet" is a state
- *
- * A listing with no stored answer is drawn as unchecked, never as a
- * green tick. The whole point of this card is that a confident green
- * was what the dashboard showed for the four months the loft was
- * selling at R113.
+ * It shows the morning run's answer rather than asking Smoobu on every
+ * visit; "Check now" is for when something was just changed. A house that
+ * was never checked says so, and is never shown as fine. What a channel
+ * pays out is in the table above it, as a figure and not as a warning.
  */
 
-interface Finding {
-  key: string;
-  severity: 'red' | 'amber' | 'green';
-  title: string;
-  detail: string;
-  count: number;
-  examples: string[];
-  /** The key it is put away under, and whether it has been. */
-  dismiss_key?: string;
-  dismissed?: boolean;
-}
+interface Finding { key: string; severity: 'red' | 'amber' | 'green'; title: string; detail: string; count: number; examples: string[]; dismiss_key?: string; dismissed?: boolean }
+interface Result { property_id: number; property: string; horizon: { priced_to: string | null; days: number; target: number } | null; findings: Finding[] }
 
-interface Result {
-  property_id: number;
-  property: string;
-  status: 'red' | 'amber' | 'green';
-  horizon: {priced_to: string | null;days: number;target: number;} | null;
-  findings: Finding[];
-}
-
-const ago = (iso: string | null) => {
-  if (!iso) return '';
-  const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-  if (mins < 2) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.round(hours / 24);
-  return days === 1 ? 'yesterday' : `${days}d ago`;
-};
-
-export function ChannelHealthCard({ onNavigate, propertyId = 0 }: {
-  /** Somewhere to send somebody who wants to fix a price. */
-  onNavigate?: (tab: string) => void;
-  /** The property picked at the top of Home, so this agrees with the rest of the page. */
-  propertyId?: number;
-}) {
-  const [results, setResults] = useState<Result[]>([]);
-  const [status, setStatus] = useState<'red' | 'amber' | 'green'>('green');
+export function ChannelHealthCard({ propertyId }: { propertyId: number }) {
+  const [result, setResult] = useState<Result | null>(null);
   const [ranAt, setRanAt] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [limits, setLimits] = useState<{ floor: number; ceiling: number; currency: string } | null>(null);
+  const [form, setForm] = useState<{ floor: string; ceiling: string } | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [failed, setFailed] = useState(false);
-  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState('');
 
-  const load = useCallback(async () => {
-    try {
-      const data = await apiGet<{status: Result['status'];results: Result[];ran_at: string | null;}>(
-        '/api/health/channels');
-      setResults(data.results || []);
-      setStatus(data.status || 'green');
-      setRanAt(data.ran_at || null);
-      setFailed(false);
-    } catch (e) {
-      if (!(e instanceof Unauthorized)) setFailed(true);
-    }
-  }, []);
+  const take = useCallback((d: { results?: Result[]; ran_at?: string | null }) => {
+    setResult((d.results || []).find((r) => r.property_id === propertyId) || null);
+    setRanAt(d.ran_at || null);
+  }, [propertyId]);
+  const readLimits = useCallback(async () => {
+    const p = await apiGet<any>(`/api/properties/${propertyId}`);
+    setLimits({ floor: Number(p.price_floor) || 0, ceiling: Number(p.price_ceiling) || 0, currency: p.currency || 'ZAR' });
+  }, [propertyId]);
+  useEffect(() => {
+    const say = (e: unknown) => { if (!(e instanceof Unauthorized)) setError('Could not read the last check.'); };
+    apiGet<any>('/api/health/channels').then(take).catch(say);
+    readLimits().catch(say);
+  }, [take, readLimits]);
 
-  useEffect(() => { load(); }, [load]);
-
-  const checkNow = async () => {
-    setChecking(true);
-    setError('');
-    const res = await fetch('/api/health/channels/run', { method: 'POST', credentials: 'same-origin' });
-    setChecking(false);
-    if (!res.ok) {
-      setError((await res.json().catch(() => ({}))).error || 'Could not check');
-      return;
-    }
-    const data = await res.json();
-    setResults(data.results || []);
-    setStatus(data.status || 'green');
-    setRanAt(data.ran_at || null);
-    // Something is wrong, so show what rather than making them tap again.
-    if ((data.status || 'green') !== 'green') setOpen(true);
+  const check = async () => {
+    setBusy(true); setError(''); setDone('');
+    const r = await send('/api/health/channels/run', 'POST');
+    setBusy(false);
+    if (r.error) setError(r.error); else take(r as Parameters<typeof take>[0]);
   };
-
-  const mine = propertyId ? results.filter((r) => r.property_id === propertyId) : results;
-
-  /**
-   * What is left once somebody has put things away.
-   *
-   * The headline said "2 things need fixing now" over a list of four —
-   * it counted the reds and listed the ambers too. Both are counted now,
-   * and named separately, and anything put away is out of both.
-   */
-  const problems = mine.flatMap((r) => r.findings.filter((f) => f.severity !== 'green' && !f.dismissed));
-  const reds = problems.filter((f) => f.severity === 'red').length;
-  const ambers = problems.length - reds;
-  const checked = mine.length > 0;
-  const shownStatus: 'red' | 'amber' | 'green' = reds ? 'red' : ambers ? 'amber' : 'green';
-
-  const headline =
-    failed ? 'Could not read the last check' :
-    !checked ? 'Not checked yet' :
-    !problems.length ? 'Prices and horizons look right' :
-    [reds ? `${reds} to fix` : '', ambers ? `${ambers} to look at` : ''].filter(Boolean).join(' · ');
-
-  /** Put a finding away. It comes back if it gets worse. */
   const putAway = async (f: Finding) => {
-    if (!f.dismiss_key) return;
-    setError('');
-    const res = await fetch('/api/dashboard/dismiss', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ key: f.dismiss_key, severity: f.severity }),
-    });
-    if (!res.ok) {
-      setError((await res.json().catch(() => ({}))).error || 'Could not put that away');
-      return;
-    }
-    setResults((list) => list.map((r) => ({
-      ...r,
-      findings: r.findings.map((x) => x.dismiss_key === f.dismiss_key ? { ...x, dismissed: true } : x),
-    })));
+    const r = await send('/api/dashboard/dismiss', 'POST', { key: f.dismiss_key, severity: f.severity });
+    if (r.error) return setError(r.error);
+    setResult((x) => x && { ...x, findings: x.findings.map((y) => y.dismiss_key === f.dismiss_key ? { ...y, dismissed: true } : y) });
+  };
+  const save = async () => {
+    setBusy(true); setError('');
+    const r = await send(`/api/properties/${propertyId}`, 'PUT', { price_floor: Number(form!.floor) || 0, price_ceiling: Number(form!.ceiling) || 0 });
+    if (!r.error) await readLimits().catch(() => {});
+    setBusy(false);
+    if (r.error) return setError(r.error);
+    setForm(null); setDone('Saved. Used from the next check.');
   };
 
-  const Icon = failed || shownStatus === 'red' ? AlertCircle : !checked || shownStatus === 'amber' ? AlertTriangle : Check;
-  const tone = failed || shownStatus === 'red' ? 'text-[#D93900]' : !checked || shownStatus === 'amber' ? 'text-[#B45309]' : 'text-[#0F6E56]';
-
+  const problems = result ? result.findings.filter((f) => f.severity !== 'green' && !f.dismissed && !f.key.startsWith('markup_')) : [];
+  const h = result?.horizon;
+  const c = limits?.currency;
   return (
-    <div className="mb-6">
-      <div className="text-[12px] font-semibold uppercase tracking-[0.5px] text-[#B0B0B0] pb-2">
-        Channel health
-      </div>
-
-      {error && <p className="mb-2 text-[13px] text-[#991B1B]">{error}</p>}
-
-      <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] overflow-hidden">
-        <div className="flex items-center gap-3 px-4 py-3">
-          <Icon className={`w-4 h-4 shrink-0 ${tone}`} />
-          <button
-            onClick={() => setOpen((o) => !o)}
-            disabled={!checked && !failed}
-            className="flex-1 min-w-0 text-left disabled:cursor-default">
-            <div className="text-[15px] font-medium text-[#222222] truncate">{headline}</div>
-            <div className="text-[13px] text-[#717171] truncate">
-              {checked ?
-              `${mine.length} listing${mine.length === 1 ? '' : 's'} · checked ${ago(ranAt)}` :
-              'Nothing has looked at your prices or how far ahead you are on sale'}
-            </div>
-          </button>
-          <button
-            onClick={checkNow}
-            disabled={checking}
-            className="shrink-0 flex items-center gap-1 text-[13px] font-semibold text-[#FF385C] disabled:opacity-50">
-            <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
-            {checking ? 'Checking…' : 'Check now'}
-          </button>
-        </div>
-
-        {open && checked &&
-        <div className="border-t border-[#F0F0F0]">
-            {problems.length === 0 ?
-          <div className="px-4 py-3 text-[13px] text-[#717171]">
-                {mine.map((r) =>
-            <div key={r.property_id}>
-                    {r.property}: on sale {r.horizon ? `${r.horizon.days} of ${r.horizon.target} days` : 'unknown'}, nothing outside your limits.
-                  </div>
-            )}
-              </div> :
-
-          problems.map((f, i) =>
-          <div key={f.key + i} className={`px-4 py-3 ${i > 0 ? 'border-t border-[#F0F0F0]' : ''}`}>
-                  <div className="flex items-start gap-2">
-                    <span className={`mt-[6px] shrink-0 w-[6px] h-[6px] rounded-full ${
-            f.severity === 'red' ? 'bg-[#D93900]' : 'bg-[#C9A227]'}`} />
-                    <div className="flex-1 min-w-0">
-                      <div className="text-[14px] font-medium text-[#222222] flex items-start gap-2">
-                        <span className="flex-1">{f.title}</span>
-                        {f.dismiss_key &&
-                  <button
-                    onClick={() => putAway(f)}
-                    aria-label={`Hide "${f.title}"`}
-                    title="Hide — it comes back if it gets worse"
-                    className="shrink-0 p-0.5 text-[#B0B0B0] hover:text-[#717171]">
-                            <X className="w-4 h-4" />
-                          </button>
-                  }
-                      </div>
-                      <div className="text-[13px] text-[#717171]">{f.detail}</div>
-                      {/* The dates, so somebody can go and look rather
-                          than take the count on trust. */}
-                      {f.examples.length > 0 &&
-                <div className="text-[12px] text-[#717171] mt-0.5 tabular-nums">
-                          {f.examples.join(', ')}{f.count > f.examples.length ? ` and ${f.count - f.examples.length} more` : ''}
-                        </div>
-                }
-                    </div>
-                  </div>
+    <>
+      <Said error={error} done={done} />
+      <Group title="Can guests book your dates?" right={ranAt ? `Checked ${date(ranAt)}` : 'Checked every morning'}>
+        <Row
+          icon={<span className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${problems.length ? 'bg-[#FAEEDA] text-[#7A470A]' : 'bg-[#F0F0F0] text-[#5A5A5A]'}`}><Icon name={problems.length ? 'bell' : 'check'} size={17} /></span>}
+          title="Airbnb and Booking.com"
+          lines={[!result ? 'Not checked yet' : h ? `On sale for the next ${h.days} days${h.days < h.target ? ` of ${h.target}` : ''}` : 'How far ahead is unknown', result && !problems.length && 'Nothing to fix']}>
+          <div className="pl-11"><button type="button" disabled={busy} onClick={check} className={BTN}>{busy && !form ? 'Checking…' : 'Check now'}</button></div>
+        </Row>
+        {problems.map((f) =>
+        <Row key={f.key} title={f.title} lines={[f.detail, f.examples.length > 0 && `${f.examples.join(', ')}${f.count > f.examples.length ? ` and ${f.count - f.examples.length} more` : ''}`]}>
+            {f.dismiss_key && <button type="button" onClick={() => putAway(f)} className={BTN}>Hide</button>}
+          </Row>
+        )}
+        {limits &&
+        <Row title="Prices to check for" expanded={Boolean(form)}
+        lines={[limits.floor || limits.ceiling ? [limits.floor && `below ${cash(limits.floor, c)}`, limits.ceiling && `above ${cash(limits.ceiling, c)}`].filter(Boolean).join(' or ').replace(/^./, (x) => x.toUpperCase()) : 'Not set, so prices are not checked']}
+        onClick={() => setForm(form ? null : { floor: limits.floor ? String(Math.round(limits.floor)) : '', ceiling: limits.ceiling ? String(Math.round(limits.ceiling)) : '' })}>
+            {form &&
+          <form onSubmit={(e) => { e.preventDefault(); save(); }}>
+                <div className="flex gap-2.5">
+                  <Field label="Lower than"><Amount placeholder="Not set" value={form.floor} onChange={(v) => setForm({ ...form, floor: v })} /></Field>
+                  <Field label="Higher than"><Amount placeholder="Not set" value={form.ceiling} onChange={(v) => setForm({ ...form, ceiling: v })} /></Field>
                 </div>
-          )
+                <button disabled={busy} className={`${BTN_MAIN} mt-3`}>Save</button>
+              </form>
           }
-            {onNavigate &&
-          <button
-            onClick={() => onNavigate('rates')}
-            className="w-full border-t border-[#F0F0F0] px-4 py-3 flex items-center justify-between text-[13px] font-semibold text-[#FF385C]">
-                Open Rates
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-          }
-          </div>
+          </Row>
         }
-      </div>
-    </div>);
+      </Group>
+    </>);
 
 }

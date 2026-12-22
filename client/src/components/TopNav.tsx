@@ -9,7 +9,7 @@ export function TopNav({ activeTab, onTabChange, messagesBadge = 0, back, proper
   onTabChange: (tab: string) => void;
   messagesBadge?: number;
   back?: { label: string; onClick: () => void };
-  propertyFilter?: { properties: { id: number; name: string }[]; selected: number; onChange: (id: number) => void };
+  propertyFilter?: { properties: { id: number; name: string }[]; selected: number; onChange: (id: number) => void; one?: boolean };
 }) {
   const lit = sectionOf(activeTab);
   return (
@@ -47,7 +47,7 @@ export function TopNav({ activeTab, onTabChange, messagesBadge = 0, back, proper
             value={propertyFilter.selected}
             onChange={(e) => propertyFilter.onChange(Number(e.target.value))}
             className="appearance-none h-10 bg-[#F7F7F7] text-[14px] font-medium text-[#222222] rounded-[8px] pl-3 pr-8 border border-[#EBEBEB]">
-              <option value={0}>All properties</option>
+              {!propertyFilter.one && <option value={0}>All properties</option>}
               {propertyFilter.properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
             <Icon name="down" size={16} className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { CalendarPage, View as CalendarView } from './components/CalendarPage';
 import { PARENT, SECTIONS, TabBar } from './components/TabBar';
 import { TopNav } from './components/TopNav';
@@ -12,13 +12,13 @@ import { LoginPage } from './components/LoginPage';
 import { InvitePage } from './components/InvitePage';
 import { CleanerDashboard } from './components/CleanerDashboard';
 import { NotificationGate } from './components/NotificationGate';
-import { PeersPage } from './components/PeersPage';
+import { PeersPage, PeersSection } from './components/PeersPage';
 import { NotificationsPanel } from './components/NotificationsPanel';
 import { CleanersPage } from './components/CleanersPage';
 import { PropertiesPage } from './components/PropertiesPage';
 import { UsersPage } from './components/UsersPage';
 import { TodoPage } from './components/TodoPage';
-import { RatesPage } from './components/RatesPage';
+import { PricingSection, RatesPage } from './components/RatesPage';
 import { DirectBookingPage } from './components/DirectBookingPage';
 import { MoneyPage } from './components/MoneyPage';
 import { BookingsFilter, BookingsView } from './components/BookingsPage';
@@ -50,7 +50,14 @@ const TAB_PATHS: Record<string, string> = {
   smoobu: '/smoobu',
   todo: '/todo',
   rates: '/rates',
+  'rates-limits': '/rates/limits',
+  'rates-nights': '/rates/nights',
+  'rates-rules': '/rates/rules',
+  'rates-fees': '/rates/fees',
   peers: '/peers',
+  'peers-prices': '/peers/prices',
+  'peers-sales': '/peers/sales',
+  'peers-add': '/peers/add',
   direct: '/direct',
   business: '/business',
   money: '/money',
@@ -112,7 +119,7 @@ import { resyncPush } from './data/push';
 
 // Tabs that scope their content to a single property. The Calendar has its
 // own property picker in CalendarHeader; More has nothing to scope.
-const SHOWS_PROPERTY_FILTER = new Set(['home', 'calendar', 'analytics', 'messages', 'peers', 'business', 'money', 'todo']);
+const SHOWS_PROPERTY_FILTER = new Set(['home', 'calendar', 'analytics', 'messages', 'business', 'money', 'todo']);
 
 /**
  * The window the cleaning picture is loaded over.
@@ -388,6 +395,28 @@ export function App() {
     setPendingBookingId(null);
   }, [pendingBookingId, dataLoaded]);
 
+  /**
+   * A page opened from another starts at its top, or at the part it was
+   * opened for. That part may still be loading, so it is looked for a while.
+   */
+  const mainRef = useRef<HTMLElement>(null);
+  const anchor = useRef('');
+  useEffect(() => {
+    if (!PARENT[activeTab] && activeTab !== 'business') return;
+    mainRef.current?.scrollTo(0, 0);
+    const id = anchor.current;
+    anchor.current = '';
+    if (!id) return;
+    let tries = 0;
+    const t = setInterval(() => {
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView();
+      if (el || ++tries > 50) clearInterval(t);
+    }, 100);
+    return () => clearInterval(t);
+  }, [activeTab]);
+  const goTo = (tab: string, part = '') => { anchor.current = part; setActiveTab(tab); };
+
   // Those dates are for the visit they were picked for, not the next one.
   useEffect(() => { if (activeTab !== 'direct') setLinkFor(null); }, [activeTab]);
 
@@ -413,6 +442,20 @@ export function App() {
         return 'Pricing';
       case 'peers':
         return 'Pricing';
+      case 'rates-limits':
+        return 'Pricing limits';
+      case 'rates-nights':
+        return 'Night by night';
+      case 'rates-rules':
+        return 'Price rules';
+      case 'rates-fees':
+        return 'Fees and prices';
+      case 'peers-prices':
+        return 'Prices compared';
+      case 'peers-sales':
+        return 'What they sold';
+      case 'peers-add':
+        return 'What to add';
       case 'direct':
         return 'Direct bookings';
       case 'money':
@@ -459,14 +502,22 @@ export function App() {
     onOpenSettings: () => setActiveTab('settings'),
     syncFailed,
   };
-  const propertyChoice = SHOWS_PROPERTY_FILTER.has(activeTab) ? {
+  // Prices are per house, so these pages always show one: the one picked
+  // there, else the one picked at the top of the app, else the first.
+  const pricing = activeTab.startsWith('rates') || activeTab.startsWith('peers');
+  const pricingHouse = properties.find((p) => p.id === ratesProperty) || properties.find((p) => p.id === globalPropertyFilter) || properties[0];
+  const propertyChoice = pricing ? (pricingHouse && {
+    properties: properties.map((p) => ({ id: p.id, name: p.name })),
+    selected: pricingHouse.id, one: true,
+    onChange: setRatesProperty,
+  }) : SHOWS_PROPERTY_FILTER.has(activeTab) ? {
     properties: properties.map((p) => ({ id: p.id, name: p.name })),
     selected: globalPropertyFilter,
-    onChange: (id: number) => { setGlobalPropertyFilter(id); setPropertyFilter(id); },
+    onChange: (id: number) => { setGlobalPropertyFilter(id); setPropertyFilter(id); setRatesProperty(0); },
   } : undefined;
   const parent = PARENT[activeTab];
   const back = parent ? {
-    label: parent === 'settings' ? 'Settings' : SECTIONS.find((s) => s.id === parent)?.label || 'Back',
+    label: parent === 'settings' ? 'Settings' : parent === 'rates' ? 'Pricing' : parent === 'peers' ? 'Competitors' : SECTIONS.find((s) => s.id === parent)?.label || 'Back',
     onClick: () => setActiveTab(parent),
   } : undefined;
 
@@ -547,7 +598,7 @@ export function App() {
         {activeTab === 'calendar' && calendarView === 'bookings' && <BookingsFilter view={bookingsView} onChange={setBookingsView} />}
       </AppHeader>
 
-      <main className="flex-1 overflow-y-auto overflow-x-hidden pb-[64px] lg:pb-0">
+      <main ref={mainRef} className="flex-1 overflow-y-auto overflow-x-hidden pb-[64px] lg:pb-0">
         <div className="mx-auto w-full max-w-[1280px]">
         {activeTab === 'home' &&
         <DashboardPage
@@ -582,7 +633,7 @@ export function App() {
           properties={properties}
           bookings={bookings}
           propertyId={globalPropertyFilter}
-          onPropertyChange={(id) => { setGlobalPropertyFilter(id); setPropertyFilter(id); }}
+          onPropertyChange={(id) => { setGlobalPropertyFilter(id); setPropertyFilter(id); setRatesProperty(0); }}
           cleaningDays={cleaningDays}
           onBookingClick={setSelectedBooking}
           onOpenBooking={(smoobuId) => {
@@ -615,25 +666,24 @@ export function App() {
         }
         {activeTab === 'users' && <UsersPage />}
         {activeTab === 'todo' && <TodoPage propertyId={globalPropertyFilter} />}
-        {(activeTab === 'rates' || activeTab === 'peers') &&
-        <div className="flex gap-2 px-4 pt-4" role="tablist" aria-label="Pricing">
-            {[['rates', 'Pricing'], ['peers', 'Competitors']].map(([id, label]) =>
-          <button
-            key={id}
-            role="tab"
-            aria-selected={activeTab === id}
-            onClick={() => setActiveTab(id)}
-            className={`h-11 px-3.5 rounded-full border text-[13px] font-semibold ${activeTab === id ? 'bg-[#222222] border-[#222222] text-white' : 'bg-white border-[#D5D5D5] text-[#222222]'}`}>
-                {label}
-              </button>
-          )}
-          </div>
+        {activeTab.startsWith('rates') && pricingHouse &&
+        <RatesPage
+          key={`${pricingHouse.id}:${activeTab}`}
+          house={pricingHouse}
+          section={activeTab as PricingSection}
+          onNavigate={goTo}
+          onChanged={async () => {
+            await loadCalendarData();
+            setCleaningVersion((v) => v + 1);
+          }}
+          onPaymentLink={(pid, from, to) => { setLinkFor({ propertyId: pid, from, to }); setActiveTab('direct'); }} />
         }
-        {activeTab === 'rates' && <RatesPage initialPropertyId={ratesProperty} />}
+        {activeTab.startsWith('peers') && pricingHouse &&
+        <PeersPage house={pricingHouse} section={activeTab as PeersSection} isAdmin={userRole === 'admin'} onNavigate={goTo} />
+        }
         {activeTab === 'money' && <MoneyPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
         {activeTab === 'website' && <WebsitePage />}
         {activeTab === 'direct' && <DirectBookingPage initialPropertyId={linkFor?.propertyId || globalPropertyFilter || undefined} initialDates={linkFor || undefined} isAdmin={userRole === 'admin'} />}
-        {activeTab === 'peers' && <PeersPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
         {activeTab === 'messages' &&
         <MessagesPage
           initialBookingId={openMessageId}

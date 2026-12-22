@@ -11,12 +11,17 @@ export const SECTIONS: { id: string; label: string; icon: IconName }[] = [
 /** The page each one opens from, and so where "back" goes. */
 export const PARENT: Record<string, string> = {
   cleaners: 'home', todo: 'home', settings: 'home',
+  'rates-limits': 'rates', 'rates-nights': 'rates', 'rates-rules': 'rates', 'rates-fees': 'rates',
+  'peers-prices': 'peers', 'peers-sales': 'peers', 'peers-add': 'peers',
   rates: 'business', peers: 'business', direct: 'business', website: 'business', money: 'business', analytics: 'business',
   properties: 'settings', users: 'settings', smoobu: 'settings',
 };
 /** Which of the four is lit. Settings belongs to none of them. */
-export const sectionOf = (tab: string) =>
-tab === 'settings' || PARENT[tab] === 'settings' ? '' : PARENT[tab] || tab;
+export const sectionOf = (tab: string) => {
+  let at = tab;
+  while (at !== 'settings' && PARENT[at]) at = PARENT[at];
+  return at === 'settings' ? '' : at;
+};
 
 export function TabBar({ activeTab, onTabChange, messagesBadge = 0 }: {
   activeTab: string;

@@ -25,12 +25,14 @@ async function send(url: string, method: string, body: unknown): Promise<{ error
   }
 }
 
-export function NightsPanel({ property, from, to, wholeGap, onClose, onChanged, onPaymentLink }: {
+export function NightsPanel({ property, from, to, wholeGap, start = null, onClose, onChanged, onPaymentLink }: {
   property: Property;
   from: string;
   to: string;
   /** The nights fill the space between two stays, with nothing open beside them. */
   wholeGap: boolean;
+  /** Opened from a button that already says what to do. */
+  start?: 'price' | 'short' | null;
   onClose: () => void;
   onChanged: () => Promise<void>;
   onPaymentLink: (propertyId: number, from: string, to: string) => void;
@@ -43,7 +45,7 @@ export function NightsPanel({ property, from, to, wholeGap, onClose, onChanged, 
   const tooShort = wholeGap && min > nights.length && nights.length <= 6;
   const after = (() => { const d = at(to); d.setDate(d.getDate() + 1); return dateKey(d); })();
 
-  const [doing, setDoing] = useState<'price' | 'block' | 'short' | null>(null);
+  const [doing, setDoing] = useState<'price' | 'block' | 'short' | null>(start === 'short' && !tooShort ? null : start);
   // Different prices have no one price to start from: offering the first
   // would put a Saturday at Friday's rate with a single tap.
   const prices = [...new Set(rates.map((r) => Math.round(r?.price || 0)))];

@@ -19,6 +19,8 @@ const PATHS = {
   users: <><circle cx="9" cy="8" r="4"/><path d="M2 21c0-5 14-5 14 0M16 4a4 4 0 0 1 0 8M18 15c3 1 4 3 4 6"/></>,
   wifi: <><path d="M3 9c5-5 13-5 18 0M6 13c4-3 8-3 12 0M10 17c1-1 3-1 4 0"/></>,
   exit: <><path d="M14 4H5v16h9M10 12h10M16 8l4 4-4 4"/></>,
+  check: <><path d="M4 12l5 5L20 6"/></>,
+  spark: <><path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/></>,
   refresh: <><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></>,
 };
 export type IconName = keyof typeof PATHS;

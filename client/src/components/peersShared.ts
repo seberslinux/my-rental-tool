@@ -149,14 +149,17 @@ export function nightlyNoFees(p: PropertyPeers, l: Listing, q: Quote | null | un
   return breakdown(q.nightly, l.cleaning_fee, p.airbnb_markup ?? 0, p.cleaning?.average ?? 0).nightly;
 }
 
-/** Rows for a price table: you, the benchmark and the competitors' median, nightly without fees. */
-export function nightlyRows(p: PropertyPeers, a: Analysis | undefined, kind: 'weekend' | 'weekday') {
+/** "Shamayim Katan (Tal's house)" is Tal's house to us; the tail after a comma is only the area. */
+export const shortName = (name: string) => (/\(([^)]+)\)/.exec(name)?.[1] || name.split(',')[0]).replace("'", '’').trim();
+
+/** Rows for a price table: you, the benchmark and the competitors' median. A night without fees, or as the guest pays it. */
+export function nightlyRows(p: PropertyPeers, a: Analysis | undefined, kind: 'weekend' | 'weekday', basis: 'guest' | 'rate' = 'rate') {
   const dates = kind === 'weekend' ? p.prices.weekends : p.prices.weekdays;
   const quotes = (l: { weekend: (Quote | null)[]; weekday: (Quote | null)[] }) => (kind === 'weekend' ? l.weekend : l.weekday) || [];
   const value = (l: Listing, i: number): number | 'sold' | null => {
     const q = quotes(l)[i];
     if (!q) return null;
-    return q.open ? nightlyNoFees(p, l, q) : 'sold';
+    return !q.open ? 'sold' : basis === 'guest' ? q.nightly || null : nightlyNoFees(p, l, q);
   };
   const leaders = new Set((a?.leaders || []).map((x) => x.name));
   const peers = p.listings.filter((l) => !l.is_own && !leaders.has(l.name));

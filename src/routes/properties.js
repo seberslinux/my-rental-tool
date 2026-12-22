@@ -778,15 +778,15 @@ router.put('/:id/auto-pricing', async (req, res) => {
     const month = Number(m), value = num(v);
     if (!(month >= 1 && month <= 12)) return res.status(400).json({ error: `Unknown month: ${m}` });
     if (value == null) continue;
-    if (!(value > 0)) return res.status(400).json({ error: 'A month floor must be above zero' });
+    if (!(value > 0)) return res.status(400).json({ error: 'A lowest price must be above zero' });
     floors[month] = value;
   }
-  if (floor != null && !(floor > 0)) return res.status(400).json({ error: 'The floor must be above zero' });
+  if (floor != null && !(floor > 0)) return res.status(400).json({ error: 'The lowest price must be above zero' });
   if (mode !== 'off' && !hasFloor({ floor, floors })) {
-    return res.status(400).json({ error: 'Set a floor (or one for every month) before switching automatic pricing on' });
+    return res.status(400).json({ error: 'Set a lowest price (or one for every month) before switching automatic pricing on' });
   }
   const highest = Math.max(floor || 0, ...Object.values(floors));
-  if (ceiling != null && ceiling <= highest) return res.status(400).json({ error: 'The ceiling must be above every floor' });
+  if (ceiling != null && ceiling <= highest) return res.status(400).json({ error: 'The highest price must be above every lowest price' });
   if (!(step >= 1 && step <= 50)) return res.status(400).json({ error: 'The daily limit must be between 1% and 50%' });
   if (!(horizon >= 14 && horizon <= 180)) return res.status(400).json({ error: 'Price between 14 and 180 days ahead' });
   await run(

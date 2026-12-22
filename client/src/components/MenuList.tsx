@@ -2,13 +2,15 @@ import React from 'react';
 import { Icon, IconName } from './Icon';
 
 /** A titled group of rows, each opening a page. */
-export function Group({ title, right, note, children }: { title: string; right?: string; note?: string; children: React.ReactNode }) {
+export function Group({ title, right, note, children }: { title?: string; right?: React.ReactNode; note?: string; children: React.ReactNode }) {
   return (
     <section className="mb-[22px]">
+      {title &&
       <div className="flex justify-between items-baseline gap-3 pb-2">
         <h2 className="text-[15px] font-semibold text-[#222222]">{title}</h2>
         {right && <span className="text-[13px] text-[#666666]">{right}</span>}
       </div>
+      }
       <div className="bg-white border border-[#EBEBEB] rounded-[12px] overflow-hidden divide-y divide-[#F0F0F0]">{children}</div>
       {note && <p className="pt-2 text-[13px] leading-[19px] text-[#666666]">{note}</p>}
     </section>);
