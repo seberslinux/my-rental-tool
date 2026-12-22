@@ -129,7 +129,10 @@ test('the comparison puts us, the benchmark and the peer median side by side', a
   assert.equal(p.months.length, 6);
   assert.equal(p.own.name, 'Our lodge');
   assert.equal(p.benchmark.name, "Tal's house");
-  assert.ok(p.benchmark.months[0] > p.own.months[0], 'Tal has sold more of this month than we have');
+  // Late in a month both can be full for the days that are left, so the
+  // strict comparison is made on the month after, which only Tal has filled.
+  assert.ok(p.benchmark.months[0] >= p.own.months[0], 'Tal has sold at least as much of this month as we have');
+  assert.ok(p.benchmark.months[1] > p.own.months[1], 'Tal has sold more of next month than we have');
   assert.equal(p.listings.length, 3);
   assert.equal(p.listings.find((l) => l.name === 'Seaforest').open_30, 25);
   assert.ok(res.body.last_run);
