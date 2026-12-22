@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { CalendarPage, View as CalendarView } from './components/CalendarPage';
 import { PARENT, SECTIONS, TabBar } from './components/TabBar';
 import { TopNav } from './components/TopNav';
-import { BookingDetailSheet } from './components/BookingDetailSheet';
+import { BlockSheet } from './components/BlockSheet';
+import { StayPage } from './components/StayPage';
 import { AppHeader } from './components/AppHeader';
 import { DashboardPage } from './components/DashboardPage';
 import { BusinessPage } from './components/BusinessPage';
@@ -186,9 +187,16 @@ export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
   const [activeTab, setActiveTab] = useState(() =>
-  messageIdForPath(window.location.pathname) ? 'messages' : tabForPath(window.location.pathname));
-  /** Which conversation to open, from a push link or the booking sheet. */
-  const [openMessageId, setOpenMessageId] = useState<number | null>(() => messageIdForPath(window.location.pathname));
+  messageIdForPath(window.location.pathname) ? 'stay' : tabForPath(window.location.pathname));
+  /**
+   * The guest whose page is open, and the page it was opened from, which
+   * is where back goes and how far down it was.
+   */
+  const [stay, setStay] = useState<{ id: number; from: string; reply?: boolean; top?: number } | null>(() => {
+    const id = messageIdForPath(window.location.pathname);
+    return id ? { id, from: 'messages', reply: true } : null;
+  });
+  const [stayName, setStayName] = useState('');
   const [messagesUnread, setMessagesUnread] = useState(0);
   /**
    * A booking the URL asked for, until the data arrives to resolve it.
@@ -313,11 +321,11 @@ export function App() {
        * again. And once Home could be narrowed to one property, a badge
        * fed from Home would have shrunk to that property's count.
        */
-      // Conversations waiting on an answer — from this app's own record,
-      // so polling it costs Smoobu nothing.
+      // Guests waiting for an answer. The server asks Smoobu now and then,
+      // not every minute.
       fetch('/api/messages/unread', { credentials: 'same-origin' })
         .then((r) => (r.ok ? r.json() : null))
-        .then((d) => { if (alive && d) setMessagesUnread(d.unread || 0); })
+        .then((d) => { if (alive && d) setMessagesUnread(d.waiting ?? d.unread ?? 0); })
         .catch(() => {});
     };
     read();
@@ -376,11 +384,11 @@ export function App() {
     // A /booking/123 link is not a tab, and rewriting it to the tab path
     // before the data has arrived would throw the link away unread.
     if (pendingBookingId !== null) return;
-    const path = TAB_PATHS[activeTab] || '/';
+    const path = activeTab === 'stay' && stay ? `/messages/${stay.id}` : TAB_PATHS[activeTab] || '/';
     if (window.location.pathname !== path) {
       window.history.replaceState(null, '', path);
     }
-  }, [activeTab, inviteToken, pendingBookingId]);
+  }, [activeTab, stay, inviteToken, pendingBookingId]);
 
   /**
    * Spend the link once there is data to spend it on.
@@ -399,7 +407,7 @@ export function App() {
     if (hit) {
       setPropertyId(hit.propId);
       setActiveTab('calendar');
-      setSelectedBooking(hit);
+      openStay(hit.smoobuId, { from: 'calendar' });
     }
     setPendingBookingId(null);
   }, [pendingBookingId, dataLoaded]);
@@ -424,6 +432,25 @@ export function App() {
     }, 100);
     return () => clearInterval(t);
   }, [activeTab]);
+  const openStay = (id: number, { reply = false, from = activeTab } = {}) => {
+    // Dates that are only blocked have no guest, so no page: a small sheet.
+    const hit = bookings.find((b) => b.smoobuId === id);
+    if (hit?.type === 'blocked') return setSelectedBooking(hit);
+    setStayName('');
+    setStay({ id, from, reply, top: mainRef.current?.scrollTop || 0 });
+    setActiveTab('stay');
+  };
+  // Back to where the list was. It may still be loading, so it is tried a while.
+  const closeStay = () => {
+    const { from = 'messages', top = 0 } = stay || {};
+    setActiveTab(from);
+    let tries = 0;
+    const t = setInterval(() => {
+      const el = mainRef.current;
+      if (el) el.scrollTop = top;
+      if (!el || Math.abs(el.scrollTop - top) < 2 || ++tries > 30) clearInterval(t);
+    }, 50);
+  };
   const goTo = (tab: string, part = '') => { anchor.current = part; setActiveTab(tab); };
 
   // Those dates are for the visit they were picked for, not the next one.
@@ -481,6 +508,8 @@ export function App() {
         return 'Website';
       case 'messages':
         return 'Messages';
+      case 'stay':
+        return stayName || 'Guest';
       case 'business':
         return 'Business';
       case 'settings':
@@ -507,6 +536,13 @@ export function App() {
 
   // A failed update has to be told apart from one that worked: Settings
   // says so, and the button to it carries a dot.
+  // The cleaning sheet lives on the calendar, so go there.
+  const askCleaner = (date: string, pid: number, reason: 'checkout' | 'checkin' | 'other') => {
+    setPickedFor({ propertyId: pid, reason });
+    setPickedDay(date);
+    setPropertyId(pid);
+    setActiveTab('calendar');
+  };
   const syncNow = async () => {
     setSyncFailed(false);
     const res = await fetch('/api/sync/bookings', { method: 'POST', credentials: 'same-origin' }).catch(() => null);
@@ -542,7 +578,11 @@ export function App() {
     years={[thisYear + 1, ...Array.from({ length: 6 }, (_, i) => thisYear - i)].filter((y) => y === thisYear || booked.includes(y))} /> :
   undefined;
   const parent = PARENT[activeTab];
-  const back = parent ? {
+  // A guest's page belongs to the one it was opened from.
+  const section = activeTab === 'stay' ? stay?.from || 'messages' : activeTab;
+  const back = activeTab === 'stay' ? {
+    label: SECTIONS.find((s) => s.id === section)?.label || 'Back', onClick: closeStay,
+  } : parent ? {
     label: parent === 'settings' ? 'Settings' : parent === 'rates' ? 'Pricing' : parent === 'peers' ? 'Competitors' : parent === 'direct' ? 'Direct bookings' : parent === 'money' ? 'Money' : SECTIONS.find((s) => s.id === parent)?.label || 'Back',
     onClick: () => setActiveTab(parent),
   } : undefined;
@@ -610,7 +650,7 @@ export function App() {
     <div className="flex flex-col h-screen overflow-hidden bg-[#F7F7F7] font-sans text-[#222222] antialiased">
       <TopNav
         {...headerButtons}
-        activeTab={activeTab}
+        activeTab={section}
         onTabChange={setActiveTab}
         messagesBadge={messagesUnread}
         back={back}
@@ -633,14 +673,7 @@ export function App() {
           onNavigate={setActiveTab}
           propertyId={globalPropertyFilter}
           onOpenRates={(id) => { setRatesProperty(id); setActiveTab('rates'); }}
-          onOpenBooking={(smoobuId) => {
-            // The sheet sits above every tab, so Home can open it in place.
-            const hit = bookings.find((b) => b.smoobuId === smoobuId);
-            if (hit) return setSelectedBooking(hit);
-            // Not among the stays loaded here: the conversation still is.
-            setOpenMessageId(smoobuId);
-            setActiveTab('messages');
-          }}
+          onOpenBooking={(id, reply) => openStay(id, { reply })}
           onGoToDay={(pid, date) => {
             // Straight to the day the item is about, with the sheet open.
             // "Assign" used to drop you on a tab and leave you to find it.
@@ -662,13 +695,8 @@ export function App() {
           propertyId={globalPropertyFilter}
           onPropertyChange={(id) => { setGlobalPropertyFilter(id); setPropertyFilter(id); setRatesProperty(0); }}
           cleaningDays={cleaningDays}
-          onBookingClick={setSelectedBooking}
-          onOpenBooking={(smoobuId) => {
-            const hit = bookings.find((b) => b.smoobuId === smoobuId);
-            if (hit) return setSelectedBooking(hit);
-            setOpenMessageId(smoobuId);
-            setActiveTab('messages');
-          }}
+          onBookingClick={(b) => openStay(b.smoobuId)}
+          onOpenBooking={(id) => openStay(id)}
           onDayClick={(iso, pid) => { setPropertyId(pid); setPickedFor(null); setPickedDay(iso); }}
           onChanged={async () => {
             await loadCalendarData();
@@ -722,9 +750,22 @@ export function App() {
         {activeTab === 'direct-setup' && userRole === 'admin' && <DirectSetup />}
         {activeTab === 'messages' &&
         <MessagesPage
-          initialBookingId={openMessageId}
-          onUnreadChange={setMessagesUnread}
+          onOpen={(id) => openStay(id, { reply: true })}
+          onWaiting={setMessagesUnread}
           propertyId={globalPropertyFilter} />
+        }
+        {activeTab === 'stay' && stay && dataLoaded &&
+        <StayPage
+          key={stay.id} id={stay.id} toReply={stay.reply} onName={setStayName}
+          booking={bookings.find((b) => b.smoobuId === stay.id)}
+          onAnswered={() => setMessagesUnread((n) => Math.max(0, n - 1))}
+          // A longer stay or a cancellation changes the calendar, Home and
+          // the cleaning picture. Re-read them under the page.
+          onChanged={async () => {
+            await Promise.all([loadCalendarData(), loadCleaningDays(...cleaningRange())]);
+            setCleaningVersion((v) => v + 1);
+          }}
+          onCleaner={askCleaner} />
         }
         {activeTab === 'smoobu' && <SmoobuConnectionPage isAdmin={userRole === 'admin'} />}
         {activeTab === 'settings' &&
@@ -737,7 +778,7 @@ export function App() {
         </div>
       </main>
 
-      <TabBar activeTab={activeTab} onTabChange={setActiveTab} messagesBadge={messagesUnread} />
+      <TabBar activeTab={section} onTabChange={setActiveTab} messagesBadge={messagesUnread} />
       <AddToHomeScreen />
 
       {activeTab === 'calendar' && pickedDay &&
@@ -783,44 +824,23 @@ export function App() {
         }} />
       }
 
-      {/* Home opens bookings too — a property row and a "coming up" row
-          are both about a stay. The sheet was drawn on the calendar only,
-          so tapping one on Home did nothing visible at all. */}
-      {(activeTab === 'calendar' || activeTab === 'home') &&
-      <BookingDetailSheet
+      <BlockSheet
         booking={selectedBooking}
         onClose={() => setSelectedBooking(null)}
-        // A longer stay or a cancellation changes the calendar, Home and
-        // the cleaning picture. Re-read them under the sheet, which stays
-        // open to say what happened.
-        onBookingChanged={async () => {
-          await Promise.all([loadCalendarData(), loadCleaningDays(...cleaningRange())]);
-          setCleaningVersion((v) => v + 1);
-          setDashboardVersion((v) => v + 1);
-        }}
-        onReplied={() => setDashboardVersion((v) => v + 1)}
-        onMessageGuest={(smoobuId) => {
-          setSelectedBooking(null);
-          setOpenMessageId(smoobuId);
-          setActiveTab('messages');
-        }}
-        onRequestCleaner={(date, pid, reason) => {
-          setSelectedBooking(null);
-          setPickedFor({ propertyId: pid, reason });
-          setPickedDay(date);
-          // The cleaning sheet lives on the calendar; from Home, go there.
-          setPropertyId(pid);
-          setActiveTab('calendar');
-        }} />
-
-      }
+        onRequestCleaner={(date, pid) => { setSelectedBooking(null); askCleaner(date, pid, 'other'); }} />
     {showNotifications &&
       <NotificationsPanel
         onClose={() => setShowNotifications(false)}
         onRead={() => setUnread(0)}
         // The same map the address bar uses, so a link means the same
         // screen whether it arrives by push or is tapped in the panel.
-        onOpenLink={(link) => setActiveTab(tabForPath(link))} />
+        onOpenLink={(link) => {
+          const id = messageIdForPath(link);
+          const booking = bookingIdForPath(link);
+          if (id) openStay(id, { reply: true });else
+          if (booking) setPendingBookingId(booking);else
+          setActiveTab(tabForPath(link));
+        }} />
       }
 
     </div>);

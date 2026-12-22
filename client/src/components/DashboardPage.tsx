@@ -12,7 +12,7 @@ export function DashboardPage({ onNavigate, onGoToDay, propertyId = 0, onOpenBoo
   /** The property picked at the top of Home. */
   propertyId?: number;
   /** Open a booking's sheet, by Smoobu id. */
-  onOpenBooking?: (smoobuId: number) => void;
+  onOpenBooking?: (smoobuId: number, toReply?: boolean) => void;
   /** Open the rates of one property. */
   onOpenRates?: (propertyId: number) => void;
   /** Open the calendar on a specific day, with its sheet up. */

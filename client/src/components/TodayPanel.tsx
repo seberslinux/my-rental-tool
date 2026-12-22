@@ -114,7 +114,7 @@ export function TodayPanel({ onGoToDay, onNavigate, propertyId = 0, onOpenBookin
   /** The property picked at the top of Home. */
   propertyId?: number;
   /** Open a booking's own sheet, by Smoobu id. */
-  onOpenBooking?: (smoobuId: number) => void;
+  onOpenBooking?: (smoobuId: number, toReply?: boolean) => void;
   /** Open the rates of one property. */
   onOpenRates?: (propertyId: number) => void;
   /** Somewhere to send a row that is not about a particular day. */
@@ -223,7 +223,7 @@ export function TodayPanel({ onGoToDay, onNavigate, propertyId = 0, onOpenBookin
               </div> :
           waiting.map((w, i) =>
           <div key={w.booking_id} className={`px-4 py-3 ${i > 0 ? LINE : ''}`}>
-                <button onClick={() => onOpenBooking && onOpenBooking(w.booking_id)} className="block w-full text-left">
+                <button onClick={() => onOpenBooking && onOpenBooking(w.booking_id, true)} className="block w-full text-left">
                   <span className="block text-[15px] font-medium text-[#222222] leading-snug">{first(w.guest_name)} {wrote(w.latest.at)}</span>
                   <span className="block text-[13px] text-[#717171] leading-snug">{stayOf(w)}</span>
                   <span className="block mt-1.5 text-[14px] text-[#222222] leading-snug line-clamp-3 break-words">
@@ -231,7 +231,7 @@ export function TodayPanel({ onGoToDay, onNavigate, propertyId = 0, onOpenBookin
                   </span>
                 </button>
                 <div className="mt-2.5 flex items-center gap-4">
-                  <button onClick={() => onOpenBooking && onOpenBooking(w.booking_id)}
+                  <button onClick={() => onOpenBooking && onOpenBooking(w.booking_id, true)}
               className="h-[36px] px-4 rounded-[8px] bg-[#222222] text-white text-[13px] font-semibold">Answer</button>
                   <button onClick={() => settle(w)} disabled={busy === `waiting:${w.booking_id}`}
               className="h-[36px] text-[13px] font-semibold text-[#717171] disabled:opacity-50">No answer needed</button>

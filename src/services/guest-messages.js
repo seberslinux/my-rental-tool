@@ -123,6 +123,8 @@ async function threads(properties, apiKey, { maxPages = 5 } = {}) {
       const latest = t.latest_message || {};
       const st = unreadFor.get(String(t.booking.id));
       const stay = stays.get(String(t.booking.id)) || {};
+      const words = textOf(latest);
+      const from = latestFrom(latest, st);
       return {
         booking_id: Number(t.booking.id),
         guest_name: t.booking.guest_name || 'Guest',
@@ -131,13 +133,15 @@ async function threads(properties, apiKey, { maxPages = 5 } = {}) {
         check_in: stay.check_in ? String(stay.check_in).slice(0, 10) : null,
         check_out: stay.check_out ? String(stay.check_out).slice(0, 10) : null,
         channel: stay.platform || null,
+        status: stay.status || null,
         latest: {
           id: Number(latest.id) || null,
-          text: textOf(latest).slice(0, 160),
+          text: words.slice(0, 160),
           // "YYYY-MM-DD HH:MM:SS", Smoobu's own clock.
           at: latest.created_at || null,
-          from: latestFrom(latest, st),
+          from,
         },
+        needs_answer: needsAnswer({ id: Number(latest.id), from, text: words, at: latest.created_at }, st),
         unread: isUnread(st),
       };
     })
@@ -149,7 +153,7 @@ async function threads(properties, apiKey, { maxPages = 5 } = {}) {
 async function staysFor(bookingSmoobuIds) {
   if (bookingSmoobuIds.length === 0) return new Map();
   const rows = await getAll(
-    'SELECT smoobu_id, check_in, check_out, platform FROM bookings WHERE smoobu_id = ANY($1)',
+    'SELECT smoobu_id, check_in, check_out, platform, status FROM bookings WHERE smoobu_id = ANY($1)',
     [bookingSmoobuIds.map(Number)]
   );
   return new Map(rows.map((r) => [String(r.smoobu_id), r]));
@@ -182,6 +186,7 @@ function isUnread(st) {
 
 /** The webhook saw a guest write. */
 async function recordGuestMessage(bookingSmoobuId, messageId, propertyId) {
+  counts.clear();
   await run(
     `INSERT INTO guest_message_state (booking_smoobu_id, property_id, last_guest_message_id, last_guest_at)
      VALUES ($1, $2, $3, NOW())
@@ -201,6 +206,7 @@ async function recordGuestMessage(bookingSmoobuId, messageId, propertyId) {
  */
 async function markRead(bookingSmoobuId, throughId, propertyId = null) {
   if (!throughId) return;
+  counts.clear();
   await run(
     `INSERT INTO guest_message_state (booking_smoobu_id, property_id, read_through_id, read_at)
      VALUES ($1, $2, $3, NOW())
@@ -228,25 +234,56 @@ function wantsAnswer(text) {
   return !(t.length <= 160 && CLOSES.test(t));
 }
 
-/** Out of a thread list: the guests waiting, longest wait first. */
-async function waitingForAnswer(list, { now = Date.now(), days = 14 } = {}) {
-  const since = new Date(now - days * 864e5).toISOString().slice(0, 10);
-  const rows = await getAll('SELECT booking_smoobu_id, settled_message_id FROM guest_message_state WHERE settled_message_id IS NOT NULL');
-  const settled = new Map(rows.map((r) => [Number(r.booking_smoobu_id), Number(r.settled_message_id)]));
-  return list
-    .filter((t) => t.latest.from === 'guest' && String(t.latest.at || '') >= since)
-    .filter((t) => !(settled.get(t.booking_id) >= t.latest.id))
-    .filter((t) => wantsAnswer(t.latest.text))
-    .sort((a, b) => String(a.latest.at).localeCompare(String(b.latest.at)));
+/**
+ * Whether this last message still wants an answer. The host's own word on
+ * it wins; otherwise it is read from the text, for two weeks. Give it the
+ * whole text: a question often comes after the thank-you.
+ */
+function needsAnswer(message, st, { now = Date.now(), days = 14 } = {}) {
+  if (!message || message.from !== 'guest' || !message.id) return false;
+  if (st && Number(st.wanted_message_id) === message.id) return true;
+  if (st && Number(st.settled_message_id) >= message.id) return false;
+  if (String(message.at || '') < new Date(now - days * 864e5).toISOString().slice(0, 10)) return false;
+  return wantsAnswer(message.text);
 }
+
+const stateOf = (bookingSmoobuId) => getOne('SELECT * FROM guest_message_state WHERE booking_smoobu_id = $1', [bookingSmoobuId]);
+
+/** Out of a thread list: the guests waiting, longest wait first. */
+const waitingForAnswer = (list) => list.filter((t) => t.needs_answer)
+  .sort((a, b) => String(a.latest.at).localeCompare(String(b.latest.at)));
 
 /** The host says this message needs no answer. The next one starts afresh. */
 async function settle(bookingSmoobuId, messageId, propertyId) {
+  counts.clear();
   await run(
     `INSERT INTO guest_message_state (booking_smoobu_id, property_id, settled_message_id) VALUES ($1, $2, $3)
-     ON CONFLICT (booking_smoobu_id) DO UPDATE SET settled_message_id = EXCLUDED.settled_message_id`,
+     ON CONFLICT (booking_smoobu_id) DO UPDATE SET settled_message_id = EXCLUDED.settled_message_id, wanted_message_id = NULL`,
     [bookingSmoobuId, propertyId, messageId]
   );
+}
+
+/** The host says this message does need one, whatever it looked like. */
+async function want(bookingSmoobuId, messageId, propertyId) {
+  counts.clear();
+  await run(
+    `INSERT INTO guest_message_state (booking_smoobu_id, property_id, wanted_message_id) VALUES ($1, $2, $3)
+     ON CONFLICT (booking_smoobu_id) DO UPDATE SET wanted_message_id = EXCLUDED.wanted_message_id, settled_message_id = NULL`,
+    [bookingSmoobuId, propertyId, messageId]
+  );
+}
+
+/**
+ * How many guests are waiting, for the badge. An open app asks every
+ * minute, so Smoobu is asked at most every five, or when something changed.
+ */
+const counts = new Map();
+async function waitingCount(key, list, maxAge = 5 * 60 * 1000) {
+  const known = counts.get(key);
+  if (known && Date.now() - known.at < maxAge) return known.n;
+  const n = waitingForAnswer(await list()).length;
+  counts.set(key, { n, at: Date.now() });
+  return n;
 }
 
 /** How many conversations are waiting, for the tab badge. */
@@ -262,6 +299,6 @@ async function unreadCount(propertyIds = null) {
 
 module.exports = {
   conversation, threads, recordGuestMessage, markRead, unreadCount,
-  waitingForAnswer, wantsAnswer, settle,
+  waitingForAnswer, wantsAnswer, needsAnswer, stateOf, settle, want, waitingCount,
   normaliseMessage, textOf, stripHtml, isUnread, latestFrom,
 };

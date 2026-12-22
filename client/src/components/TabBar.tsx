@@ -27,7 +27,7 @@ export const sectionOf = (tab: string) => {
 export function TabBar({ activeTab, onTabChange, messagesBadge = 0 }: {
   activeTab: string;
   onTabChange: (tab: string) => void;
-  /** Conversations with a guest message nobody has opened. */
+  /** Guests waiting for an answer. */
   messagesBadge?: number;
 }) {
   const lit = sectionOf(activeTab);
@@ -42,7 +42,7 @@ export function TabBar({ activeTab, onTabChange, messagesBadge = 0 }: {
           <Icon name={s.icon} size={22} stroke={lit === s.id ? 2 : 1.6} />
           {s.label}
           {s.id === 'messages' && messagesBadge > 0 &&
-        <span aria-label={`${messagesBadge} unread`} className="absolute top-1 left-[calc(50%+5px)] min-w-[16px] h-4 px-1 rounded-full bg-[#C23300] text-white text-[11px] font-bold leading-4 text-center">{messagesBadge}</span>
+        <span aria-label={`${messagesBadge} waiting for an answer`} className="absolute top-1 left-[calc(50%+5px)] min-w-[16px] h-4 px-1 rounded-full bg-[#C23300] text-white text-[11px] font-bold leading-4 text-center">{messagesBadge}</span>
         }
         </button>
       )}

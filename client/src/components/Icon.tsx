@@ -20,6 +20,7 @@ const PATHS = {
   wifi: <><path d="M3 9c5-5 13-5 18 0M6 13c4-3 8-3 12 0M10 17c1-1 3-1 4 0"/></>,
   exit: <><path d="M14 4H5v16h9M10 12h10M16 8l4 4-4 4"/></>,
   check: <><path d="M4 12l5 5L20 6"/></>,
+  send: <><path d="M4 12L20 4l-5 16-3-7z"/></>,
   spark: <><path d="M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z"/></>,
   refresh: <><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></>,
 };

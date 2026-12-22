@@ -5,7 +5,7 @@ const { getApp, getAgent, resetDb, closePool } = require('../helpers/harness');
 const { seedUser, seedProperty, seedBooking, loginAs } = require('../helpers/seed');
 const mockSmoobu = require('../helpers/mock-smoobu');
 const { pool } = require('../../src/db/database');
-const { inDays } = require('../helpers/dates');
+const { inDays, daysAgo } = require('../helpers/dates');
 
 /**
  * Reading and answering guests, through Smoobu.
@@ -259,4 +259,46 @@ test('no link where there is nothing safe to link to', async () => {
     [JSON.stringify({ 'reference-id': '../../evil' }), BOOKING]
   );
   assert.equal((await agent.get(`/api/messages/${BOOKING}`).expect(200)).body.booking.channel_link, null);
+});
+
+// --- who wants an answer ---------------------------------------------------
+
+test('the host can overrule whether a message needs an answer, and the badge follows', async () => {
+  const { agent } = await setup();
+  const at = `${daysAgo(1)} 09:14:00`;
+  const wrote = (id, words) => {
+    mockSmoobu.setMessages({ [BOOKING]: [{ id, type: 1, subject: '', message: words, messageHtml: '', createdAt: at }] });
+    mockSmoobu.setThreads([{
+      booking: { id: BOOKING, guest_name: 'Sam Guest' }, apartment: { id: 2297844, name: 'Loft' },
+      latest_message: { id, type: 1, text_content: words, created_at: at },
+    }]);
+  };
+  const seen = async () => ({
+    list: (await agent.get('/api/messages/threads').expect(200)).body.threads[0].needs_answer,
+    page: (await agent.get(`/api/messages/${BOOKING}`).expect(200)).body.needs_answer,
+    badge: (await agent.get('/api/messages/unread').expect(200)).body.waiting,
+  });
+  const all = (yes) => ({ list: yes, page: yes, badge: yes ? 1 : 0 });
+  const mark = (message_id, needs) => agent.put(`/api/messages/${BOOKING}/needs-answer`).send({ message_id, needs });
+
+  wrote(31, 'Thank you, see you soon!');
+  assert.deepEqual(await seen(), all(false));
+  await mark(31, true).expect(200);
+  assert.deepEqual(await seen(), all(true));
+  await mark(31, false).expect(200);
+  assert.deepEqual(await seen(), all(false));
+
+  // The next message starts afresh, and a question after a long thank-you still counts.
+  wrote(32, `Thank you so much, ${'it all looks lovely and we are happy, '.repeat(6)}is there a cot?`);
+  assert.deepEqual(await seen(), all(true));
+
+  await mark(0, true).expect(400);
+  await agent.put(`/api/messages/${BOOKING}/needs-answer`).send({ message_id: 32 }).expect(400);
+});
+
+test('somebody else cannot mark a conversation that is not theirs', async () => {
+  await setup();
+  const other = await getAgent();
+  await loginAs(other, await seedUser({ role: 'property_manager' }));
+  await other.put(`/api/messages/${BOOKING}/needs-answer`).send({ message_id: 12, needs: true }).expect(403);
 });

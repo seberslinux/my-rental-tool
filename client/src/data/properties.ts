@@ -39,6 +39,8 @@ export interface Booking {
   /** Where the guest came from; leadSourceSet when the host chose it. */
   leadSource?: string | null;
   leadSourceSet?: boolean;
+  /** When it was booked, YYYY-MM-DD, or null. */
+  bookedOn?: string | null;
 }
 
 /**
@@ -190,6 +192,7 @@ export async function loadCalendarData(): Promise<void> {
       whatsapp: b.whatsapp ?? null,
       leadSource: b.lead_source ?? null,
       leadSourceSet: Boolean(b.lead_source_set),
+      bookedOn: b.created_at ? String(b.created_at).slice(0, 10) : null,
       };
     });
   }
@@ -330,6 +333,20 @@ withinDays = 7)
 
     const job = day.jobs.find((j) => j.property_id === b.propId && j.cleaner_name);
     if (job) return { ...job, date: key };
+  }
+  return null;
+}
+
+/** The clean that readies the house for this stay, back to the departure before it. */
+export function cleanBefore(b: { propId: number; checkIn: Date }, withinDays = 7): CleaningDay['jobs'][number] & { date: string } | null {
+  for (let i = 0; i < withinDays; i++) {
+    const d = new Date(b.checkIn);
+    d.setDate(d.getDate() - i);
+    const key = dateKey(d);
+    const day = cleaningDays[key];
+    const job = day?.jobs.find((j) => j.property_id === b.propId && j.cleaner_name);
+    if (job) return { ...job, date: key };
+    if (day?.checkouts.some((c) => c.property_id === b.propId)) return null;
   }
   return null;
 }

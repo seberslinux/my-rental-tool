@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Booking } from '../data/properties';
+import { BTN, BTN_MAIN, INPUT, cash as rand } from './PricingParts';
 
 /**
  * Changing a stay from its sheet: a longer stay, or cancelling it.
@@ -13,7 +14,6 @@ import { Booking } from '../data/properties';
 const ymd = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-const rand = (n: number) => `R ${Math.round(n).toLocaleString('en-ZA')}`;
 const pretty = (s: string) =>
   new Date(`${s}T00:00:00`).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' });
 
@@ -44,13 +44,13 @@ async function post(url: string, body?: unknown, method = 'POST') {
   return data;
 }
 
-const button = 'w-full h-[44px] rounded-[10px] border border-[#DDDDDD] text-[14px] font-semibold text-[#222222] hover:bg-[#F7F7F7] disabled:opacity-50';
-const primary = 'w-full h-[44px] rounded-[10px] bg-[#222222] text-white text-[14px] font-semibold disabled:opacity-50';
-const input = 'w-full h-[44px] rounded-[10px] border border-[#DDDDDD] px-3 text-[14px] text-[#222222]';
-const label = 'block text-[12px] font-semibold uppercase tracking-[0.3px] text-[#717171] mb-1';
+const button = BTN;
+const primary = BTN_MAIN;
+const input = INPUT;
+const label = 'block text-[13px] text-[#666666] mb-1';
 
+/** Shown under its own row on the stay's page, which opens and closes it. */
 export function ExtendStay({ booking, onChanged }: { booking: Booking; onChanged?: () => void }) {
-  const [open, setOpen] = useState(false);
   const [checkOut, setCheckOut] = useState(ymd(addDays(booking.checkOut, 1)));
   const [quote, setQuote] = useState<Quote | null>(null);
   const [amount, setAmount] = useState('');
@@ -98,16 +98,12 @@ export function ExtendStay({ booking, onChanged }: { booking: Booking; onChanged
     }
   };
 
-  if (!open) {
-    return (
-      <button onClick={() => { setOpen(true); getQuote(checkOut); }} className={`mt-3 ${button}`}>
-        Extend stay
-      </button>);
-  }
+  // The price of one more night, without having to ask for it.
+  useEffect(() => { getQuote(checkOut); }, []);
 
   if (done) {
     return (
-      <div className="mt-5 rounded-xl bg-[#F7F7F7] px-4 py-3">
+      <div>
         {done.mode === 'link' ?
         <>
             <p className="text-[14px] font-medium text-[#222222]">Payment link ready</p>
@@ -139,12 +135,8 @@ export function ExtendStay({ booking, onChanged }: { booking: Booking; onChanged
     !(needsEmail && !email) && !cannotPayByLink;
 
   return (
-    <div className="mt-5 rounded-xl border border-[#DDDDDD] px-4 py-4">
-      <div className="flex items-center justify-between">
-        <p className="text-[15px] font-semibold text-[#222222]">Extend stay</p>
-        <button onClick={() => setOpen(false)} className="text-[13px] text-[#717171] underline underline-offset-2">Close</button>
-      </div>
-      <p className="text-[13px] text-[#717171] mt-1">
+    <div>
+      <p className="text-[13px] leading-[19px] text-[#666666]">
         The extra nights become a second, direct booking that starts on {pretty(ymd(booking.checkOut))}.
       </p>
 
@@ -213,8 +205,7 @@ export function ExtendStay({ booking, onChanged }: { booking: Booking; onChanged
 }
 
 /** Cancel a direct booking. Asked twice, because it cannot be undone. */
-export function CancelBooking({ booking, onChanged }: { booking: Booking; onChanged?: () => void }) {
-  const [asking, setAsking] = useState(false);
+export function CancelBooking({ booking, onChanged, onKeep }: { booking: Booking; onChanged?: () => void; onKeep: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<{ paid_through_link: number | null } | null>(null);
@@ -234,31 +225,24 @@ export function CancelBooking({ booking, onChanged }: { booking: Booking; onChan
 
   if (result) {
     return (
-      <p className="mt-5 text-[13px] text-[#717171] rounded-xl bg-[#F7F7F7] px-4 py-3">
+      <p className="text-[13px] leading-[19px] text-[#666666]">
         Booking cancelled. The nights are back on sale.
         {result.paid_through_link ? ` The guest paid ${rand(result.paid_through_link)} through a payment link; that is not refunded until you refund it in your payment account.` : ''}
       </p>);
   }
 
-  if (!asking) {
-    return (
-      <button onClick={() => setAsking(true)} className="mt-5 w-full text-[13px] font-semibold text-[#C13515] underline underline-offset-2">
-        Cancel this booking
-      </button>);
-  }
-
   return (
     // The question opens at the foot of the sheet, usually below the
     // fold: bring it into view, or the tap looks like it did nothing.
-    <div ref={(el) => el?.scrollIntoView({ block: 'nearest' })} className="mt-5 rounded-xl border border-[#C13515] px-4 py-4">
+    <div ref={(el) => el?.scrollIntoView({ block: 'nearest' })}>
       <p className="text-[14px] font-medium text-[#222222]">Cancel {booking.name.split(' ')[0]}'s booking?</p>
       <p className="text-[13px] text-[#717171] mt-1">
         It is cancelled in Smoobu and the nights go back on sale on every channel. This cannot be undone, and it does not refund anything.
       </p>
       {error && <p className="mt-2 text-[13px] text-[#C13515]">{error}</p>}
       <div className="mt-3 flex gap-2">
-        <button onClick={() => setAsking(false)} disabled={busy} className={button}>Keep it</button>
-        <button onClick={cancel} disabled={busy} className="w-full h-[44px] rounded-[10px] bg-[#C13515] text-white text-[14px] font-semibold disabled:opacity-50">
+        <button onClick={onKeep} disabled={busy} className={button}>Keep it</button>
+        <button onClick={cancel} disabled={busy} className={primary}>
           {busy ? 'Cancelling…' : 'Cancel booking'}
         </button>
       </div>
