@@ -28,20 +28,22 @@ const APARTMENT = 2;
 const MAX_USES = 100;
 const DAYS = 365;
 const MAX_TEXT = 1200;
-const DEFAULT_TEXT = [
-  'It was a pleasure to host you. If you would like to come back to {house}, book direct with us and take {percent}% off your next stay:',
-  '{link}',
-  'The link applies your code {code} for you.',
-].join('\n');
+const DEFAULT_TEXT = 'If you would like to come back to {house}, book direct with us and take {percent}% off your next stay: {link} (the link applies your code {code} for you).';
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 
-/** The text a guest of one house reads. */
+/**
+ * The text a guest of one house reads. Smoobu drops line breaks inside a
+ * placeholder, which glued the link to the next word and broke it, so line
+ * breaks become spaces here and the app shows what the guest really gets.
+ */
 function render(text, { percent, code, link, house }) {
   return String(text)
     .replace(/\{percent\}/g, String(percent))
     .replace(/\{code\}/g, code)
     .replace(/\{link\}/g, link)
-    .replace(/\{house\}/g, house);
+    .replace(/\{house\}/g, house)
+    .replace(/\s*[\r\n]+\s*/g, ' ')
+    .trim();
 }
 
 function linkFor(slug, code) {
