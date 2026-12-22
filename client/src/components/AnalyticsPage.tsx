@@ -80,8 +80,8 @@ const TABS = [
 
 const PERIODS = ['30D', '90D', '6M', '1Y', 'YTD', 'Custom'];
 
-export function AnalyticsPage({ propertyId }: { propertyId: number }) {
-  const [activeTab, setActiveTab] = useState('overview');
+export function AnalyticsPage({ propertyId, initialTab = 'overview' }: { propertyId: number; initialTab?: string }) {
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [activePeriod, setActivePeriod] = useState('1Y');
   const [revenueMode, setRevenueMode] = useState<'gross' | 'net'>('gross');
   const [version, setVersion] = useState(0);

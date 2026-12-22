@@ -177,8 +177,10 @@ export function BookingDetailSheet({ booking, onClose, onRequestCleaner, onMessa
         return { name: 'Airbnb', bg: 'bg-[#FF385C]', text: 'text-white' };
       case 'bcom':
         return { name: 'Booking.com', bg: 'bg-[#003580]', text: 'text-white' };
+      case 'vrbo':
+        return { name: 'Vrbo', bg: 'bg-[#1668E3]', text: 'text-white' };
       case 'direct':
-        return { name: 'Direct Booking', bg: 'bg-[#717171]', text: 'text-white' };
+        return { name: 'Direct Booking', bg: 'bg-[#0B6B52]', text: 'text-white' };
       case 'blocked':
         return { name: 'Blocked Dates', bg: 'bg-[#EBEBEB]', text: 'text-[#717171]' };
       default:

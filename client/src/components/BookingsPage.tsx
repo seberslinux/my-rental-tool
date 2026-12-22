@@ -1,17 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChannelType, shortHouse } from '../data/properties';
 import { apiGet } from '../data/session';
+import { ChannelIcon } from './ChannelIcon';
 
 /**
- * Bookings: every stay in a list, each with what it is worth, what has
- * come in and what is still to come.
+ * Bookings: every stay by month, with what you keep from it.
  *
- * The money is the Money page's: channel payouts on each channel's payout
- * rule, net of commission, bank charges and VAT; direct bookings from
- * their payment links, so a deposit's balance shows as due or overdue.
+ * The money is the Money page's: channel payouts net of commission, bank
+ * charges and VAT; direct bookings from their payment links, so a
+ * deposit's balance shows when it is late. What is still to come has its
+ * own view, "Money due".
  */
 
-type View = 'upcoming' | 'past' | 'due';
+export type BookingsView = 'upcoming' | 'past' | 'due';
 interface Row {
   booking_id: number; smoobu_id: number; property_id: number; property: string; guest: string; channel: string;
   check_in: string; check_out: string; nights: number; guests: number | null;
@@ -19,52 +21,57 @@ interface Row {
   next: { date: string; amount: number; kind: 'payout' | 'payment' | 'deposit' | 'balance'; status: 'expected' | 'overdue' } | null;
   state: 'paid' | 'part' | 'due' | 'overdue';
 }
-interface List {
-  currency: string; today: string; view: View;
-  totals: { count: number; total: number; net: number; paid: number; due: number };
-  bookings: Row[];
-}
+interface List { currency: string; today: string; view: BookingsView; bookings: Row[] }
 
-const CARD = 'bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)]';
-const COLOURS: Record<string, string> = { Airbnb: '#FF5A5F', 'Booking.com': '#003580', VRBO: '#1C4695', Direct: '#008A05' };
-const VIEWS: { key: View; label: string }[] = [
+const VIEWS: { key: BookingsView; label: string }[] = [
   { key: 'upcoming', label: 'Upcoming' },
   { key: 'past', label: 'Past' },
   { key: 'due', label: 'Money due' },
 ];
+const TYPES: Record<string, ChannelType> = { Airbnb: 'airbnb', 'Booking.com': 'bcom', VRBO: 'vrbo', Direct: 'direct' };
 
-const money = (n: number, cur = 'ZAR') => `${cur === 'ZAR' ? 'R' : `${cur} `}${Math.round(n).toLocaleString('en-ZA')}`;
-const short = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short' });
+const money = (n: number, cur = 'ZAR') => `${cur === 'ZAR' ? 'R' : `${cur} `}${Math.round(n).toLocaleString('en-US')}`;
+const at = (iso: string) => new Date(`${iso}T12:00:00`);
+// Built by hand: en-ZA writes "04 Jan".
+const short = (iso: string) => `${at(iso).getDate()} ${at(iso).toLocaleDateString('en-ZA', { month: 'short' })}`;
+/** "22 to 26 Dec", or "27 Dec to 5 Jan" over a month end. */
+const dates = (a: string, b: string) => `${a.slice(0, 7) === b.slice(0, 7) ? at(a).getDate() : short(a)} to ${short(b)}`;
 
 /** What is still to come, said plainly: who pays what, by when. */
 function nextLine(r: Row, cur: string): string {
   if (!r.next) return '';
   const when = short(r.next.date);
-  const amount = money(r.next.amount, cur);
-  if (r.next.status === 'overdue') return `Balance ${amount} overdue since ${when}`;
-  if (r.next.kind === 'payout') return `${r.channel} pays out ${amount} on ${when}`;
-  if (r.next.kind === 'balance') return `Balance ${amount} due ${when}`;
-  return `${amount} due ${when}`;
+  if (r.next.status === 'overdue') return `Balance ${money(r.next.amount, cur)} overdue since ${when}`;
+  if (r.next.kind === 'payout') return `${r.channel === 'VRBO' ? 'Vrbo' : r.channel} pays out on ${when}`;
+  return `${r.next.kind === 'balance' ? 'Balance due' : 'Due'} ${when}`;
 }
 
-function StatePill({ r, cur }: { r: Row; cur: string }) {
-  const styles = {
-    paid: 'bg-[#E8F5E9] text-[#1B5E20]',
-    part: 'bg-[#FFF8E1] text-[#7A4F01]',
-    due: 'bg-[#F7F7F7] text-[#484848]',
-    overdue: 'bg-[#FFEBEE] text-[#B71C1C]',
-  }[r.state];
-  const label = r.state === 'paid' ? (r.channel === 'Direct' ? 'Paid' : 'Paid out')
-    : r.state === 'part' ? `${money(r.paid, cur)} paid`
-      : r.state === 'overdue' ? 'Overdue' : 'To come';
-  return <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${styles}`}>{label}</span>;
+/** Upcoming, past or money due. Sits in the top bar on a phone. */
+export function BookingsFilter({ view, onChange, className = '' }: { view: BookingsView; onChange: (v: BookingsView) => void; className?: string }) {
+  return (
+    <div className={`relative ${className}`}>
+      <select
+        aria-label="Which bookings"
+        value={view}
+        onChange={(e) => onChange(e.target.value as BookingsView)}
+        className="appearance-none w-full h-11 bg-[#F7F7F7] text-[15px] font-medium text-[#222222] rounded-[8px] pl-3 pr-9 border border-[#EBEBEB]">
+        {VIEWS.map((v) => <option key={v.key} value={v.key}>{v.label}</option>)}
+      </select>
+      <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#222222] pointer-events-none" strokeWidth={1.75} />
+    </div>);
+
 }
 
-export function BookingsPage({ propertyId = 0, onOpenBooking }: { propertyId?: number; onOpenBooking?: (smoobuId: number) => void }) {
-  const [view, setView] = useState<View>('upcoming');
+export function BookingsPage({ propertyId = 0, houses, view, query = '', onOpenBooking }: {
+  propertyId?: number;
+  /** Every house, so two that end alike keep their full names. */
+  houses: { name: string }[];
+  view: BookingsView;
+  query?: string;
+  onOpenBooking?: (smoobuId: number) => void;
+}) {
   const [data, setData] = useState<List | null>(null);
   const [error, setError] = useState('');
-  const [query, setQuery] = useState('');
 
   useEffect(() => {
     let live = true;
@@ -77,94 +84,74 @@ export function BookingsPage({ propertyId = 0, onOpenBooking }: { propertyId?: n
     return () => { live = false; };
   }, [view, propertyId]);
 
-  const rows = useMemo(() => {
-    const words = query.trim().toLowerCase();
-    if (!data) return [];
-    if (!words) return data.bookings;
-    return data.bookings.filter((r) => `${r.guest} ${r.property} ${r.channel}`.toLowerCase().includes(words));
-  }, [data, query]);
-
   const cur = data?.currency || 'ZAR';
-  const sum = (k: 'total' | 'paid' | 'due') => rows.reduce((t, r) => t + r[k], 0);
+  const groups = useMemo(() => {
+    const words = query.trim().toLowerCase();
+    const rows = (data?.bookings || []).filter((r) => `${r.guest} ${r.property} ${r.channel}`.toLowerCase().includes(words));
+    if (view === 'past') rows.sort((a, b) => b.check_in.localeCompare(a.check_in));
+    const year = data?.today.slice(0, 4);
+    const out: { title: string; rows: Row[] }[] = [];
+    rows.forEach((r) => {
+      const day = view === 'due' && r.next ? r.next.date : r.check_in;
+      const title = view === 'due' && r.state === 'overdue' ? 'Overdue'
+        : at(day).toLocaleDateString('en-ZA', { month: 'long', ...(view === 'past' && day.slice(0, 4) !== year ? { year: 'numeric' } : {}) });
+      if (out[out.length - 1]?.title !== title) out.push({ title, rows: [] });
+      out[out.length - 1].rows.push(r);
+    });
+    return out;
+  }, [data, query, view]);
 
+  if (error) return <p className="text-[14px] text-[#8A4B08] py-4">{error}</p>;
+  if (!data) return <p className="text-[14px] text-[#666666] py-4">Loading…</p>;
+  if (groups.length === 0) {
+    return (
+      <p className="text-[14px] text-[#666666] py-8 text-center">
+        {query ? 'No stay matches that.' : view === 'due' ? 'Nothing is owed. Every stay is paid.' : 'No stays here.'}
+      </p>);
+
+  }
+
+  const all = groups.flatMap((g) => g.rows);
+  const sum = (k: 'net' | 'paid' | 'due') => money(all.reduce((t, r) => t + r[k], 0), cur);
   return (
-    <div className="max-w-[900px] mx-auto px-4 py-4">
-      <div className="flex gap-1 p-1 bg-[#F0F0F0] rounded-[10px] mb-3" role="tablist">
-        {VIEWS.map((v) => (
-          <button key={v.key} role="tab" aria-selected={view === v.key} onClick={() => setView(v.key)}
-            className={`flex-1 h-[34px] rounded-[8px] text-[14px] font-semibold ${view === v.key ? 'bg-white text-[#222222] shadow-sm' : 'text-[#717171]'}`}>
-            {v.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="relative mb-3">
-        <Search className="w-4 h-4 text-[#B0B0B0] absolute left-3 top-1/2 -translate-y-1/2" />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a guest or house"
-          aria-label="Find a guest or house"
-          className="w-full h-[40px] pl-9 pr-3 rounded-[10px] border border-[#DDDDDD] text-[14px] bg-white" />
-      </div>
-
-      {error && <div className="text-[14px] text-[#C13515] py-2">{error}</div>}
-      {!data && !error && <div className="text-[14px] text-[#717171] py-2">Loading…</div>}
-
-      {data && (
-        <>
-          <div className="grid grid-cols-3 gap-2 mb-3">
-            <div className={`${CARD} p-3`}>
-              <div className="text-[12px] text-[#717171]">{rows.length === 1 ? '1 stay, worth' : `${rows.length} stays, worth`}</div>
-              <div className="text-[18px] font-semibold tabular-nums">{money(sum('total'), cur)}</div>
-            </div>
-            <div className={`${CARD} p-3`}>
-              <div className="text-[12px] text-[#717171]">Come in</div>
-              <div className="text-[18px] font-semibold tabular-nums">{money(sum('paid'), cur)}</div>
-            </div>
-            <div className={`${CARD} p-3`}>
-              <div className="text-[12px] text-[#717171]">Still to come</div>
-              <div className={`text-[18px] font-semibold tabular-nums ${rows.some((r) => r.state === 'overdue') ? 'text-[#C13515]' : ''}`}>{money(sum('due'), cur)}</div>
-            </div>
+    <>
+      {groups.map((g) =>
+      <section key={`${g.title}${g.rows[0].booking_id}`} className="mb-[22px]">
+          <div className="flex justify-between items-baseline gap-3 pt-2 pb-2">
+            <h2 className="text-[15px] font-semibold text-[#222222]">{g.title}</h2>
+            <span className="text-[13px] text-[#666666]">{view === 'due' ? 'Still to come' : 'What you keep'}</span>
           </div>
-
-          <div className={CARD}>
-            {rows.length === 0 && (
-              <div className="px-4 py-6 text-[14px] text-[#717171] text-center">
-                {query ? 'No stay matches that.' : view === 'due' ? 'Nothing is owed. Every stay is paid.' : 'No stays here.'}
-              </div>
-            )}
-            {rows.map((r, i) => (
-              <button key={r.booking_id} onClick={() => onOpenBooking && onOpenBooking(r.smoobu_id)}
-                className={`w-full text-left flex items-start gap-3 px-4 py-3 active:bg-[#F7F7F7] ${i > 0 ? 'border-t border-[#F0F0F0]' : ''}`}>
-                <span className="mt-[6px] w-[8px] h-[8px] rounded-full shrink-0" style={{ background: COLOURS[r.channel] || '#B0B0B0' }}
-                  aria-label={r.channel} />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-baseline gap-2">
-                    <span className="flex-1 truncate text-[15px] font-semibold text-[#222222]">{r.guest || 'Guest'}</span>
-                    <span className="shrink-0 text-[15px] font-semibold tabular-nums text-[#222222]">{money(r.total, cur)}</span>
-                  </div>
-                  <div className="flex items-center gap-2 mt-0.5">
-                    <span className="flex-1 truncate text-[12px] text-[#717171]">
-                      {r.property} · {short(r.check_in)} – {short(r.check_out)} · {r.nights} {r.nights === 1 ? 'night' : 'nights'}
-                      {r.guests ? ` · ${r.guests} ${r.guests === 1 ? 'guest' : 'guests'}` : ''} · {r.channel}
+          <div className="bg-white border border-[#EBEBEB] rounded-[12px] overflow-hidden">
+            {g.rows.map((r, i) => {
+            const priced = r.total > 0 || r.net > 0;
+            const late = r.state === 'overdue';
+            return (
+              <button
+                key={r.booking_id}
+                onClick={() => onOpenBooking && onOpenBooking(r.smoobu_id)}
+                className={`w-full text-left flex gap-3 items-center px-4 py-3 text-[#222222] hover:bg-[#FAFAFA] ${i ? 'border-t border-[#F0F0F0]' : ''}`}>
+                  <ChannelIcon type={TYPES[r.channel] || 'direct'} size={32} />
+                  <span className="flex-1 min-w-0">
+                    <span className="block truncate text-[15px] leading-[21px] font-medium">{(r.guest || 'Guest').split(' ')[0]}</span>
+                    <span className="block text-[13px] leading-[18px] text-[#666666] mt-0.5">
+                      {shortHouse(r.property, houses)}, {dates(r.check_in, r.check_out)}, {r.nights} {r.nights === 1 ? 'night' : 'nights'}
                     </span>
-                    <StatePill r={r} cur={cur} />
-                  </div>
-                  {r.next && (
-                    <div className={`text-[12px] mt-0.5 ${r.next.status === 'overdue' ? 'text-[#C13515] font-semibold' : 'text-[#484848]'}`}>
-                      {nextLine(r, cur)}
-                    </div>
-                  )}
-                  {r.channel !== 'Direct' && r.state === 'paid' && (
-                    <div className="text-[12px] text-[#484848] mt-0.5">{money(r.paid, cur)} paid out, after fees</div>
-                  )}
-                </div>
-              </button>
-            ))}
+                    {!priced && <span className="block text-[13px] leading-[18px] text-[#8A4B08] mt-0.5">Price missing in Smoobu</span>}
+                    {priced && (late || view === 'due') &&
+                  <span className={`block text-[13px] leading-[18px] mt-0.5 ${late ? 'text-[#8A4B08]' : 'text-[#666666]'}`}>{nextLine(r, cur)}</span>
+                  }
+                  </span>
+                  {priced && <span className="text-[15px] font-semibold whitespace-nowrap tabular-nums">{money(view === 'due' ? r.due : r.net, cur)}</span>}
+                  <ChevronRight className="w-4 h-4 shrink-0 text-[#8A8A8A]" strokeWidth={1.75} />
+                </button>);
+
+          })}
           </div>
-          <p className="text-[12px] text-[#B0B0B0] mt-2">
-            Channel payouts are expected on each channel's payout rule, set on the Money page.
-          </p>
-        </>
+        </section>
       )}
-    </div>
-  );
+      <p className="text-[13px] leading-[18px] text-[#666666]">
+        {all.length === 1 ? '1 stay' : `${all.length} stays`}. You keep {sum('net')}: {sum('paid')} has come in and {sum('due')} is still to come.
+      </p>
+    </>);
+
 }

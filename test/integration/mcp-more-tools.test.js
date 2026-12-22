@@ -163,7 +163,7 @@ test('set_auto_pricing: keeps what is not given, and the app\'s rules still appl
   const token = await connect(admin);
 
   const noFloor = await callTool(token, 'set_auto_pricing', { property_id: loft.id, mode: 'balanced' });
-  assert.match(noFloor.error, /floor/i, 'cannot switch on without a floor');
+  assert.match(noFloor.error, /lowest price/i, 'cannot switch on without a floor');
 
   const on = await callTool(token, 'set_auto_pricing', { property_id: loft.id, mode: 'balanced', floor: 1500, ceiling: 4000 });
   assert.equal(on.error, null);
@@ -177,7 +177,7 @@ test('set_auto_pricing: keeps what is not given, and the app\'s rules still appl
   assert.equal(tighter.data.settings.max_step, 10);
 
   const low = await callTool(token, 'set_auto_pricing', { property_id: loft.id, ceiling: 1000 });
-  assert.match(low.error, /ceiling/i);
+  assert.match(low.error, /highest price/i);
 
   const read = await callTool(token, 'get_auto_pricing', { property_id: loft.id, nights: 5 });
   assert.equal(read.error, null);

@@ -56,7 +56,7 @@ test('a week that is selling while we still have nights is called out', () => {
   const week = mondayOf(inDays(30));
   const sales = [sale({ check_in: week, nights: 3 }), sale({ check_in: week, nights: 4, name: 'Sea Song' })];
   const out = suggestions({ sales, ownOpen: new Set([week]), today, money });
-  assert.ok(out.some((s) => s.kind === 'hot_week' && /sold 7 nights/.test(s.text)));
+  assert.ok(out.some((s) => s.kind === 'hot_week' && s.nights === 7 && s.open > 0 && s.week && /sold 7 nights/.test(s.text)));
   const none = suggestions({ sales, ownOpen: new Set(), today, money });
   assert.ok(!none.some((s) => s.kind === 'hot_week'), 'nothing to say when we are full');
 });

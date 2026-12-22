@@ -141,7 +141,7 @@ function suggestions({ sales, leaders = [], ownPrices = [], ownOpen = new Set(),
     for (let i = 0; i < 7; i++) if (ownOpen.has(addDays(w.week, i))) open++;
     if (!open) continue;
     out.push({
-      kind: 'hot_week',
+      kind: 'hot_week', week: w.week, nights: w.nights, open,
       text: `The week of ${fmt(w.week)} is selling: competitors sold ${w.nights} nights there in the last 7 days. You still have ${open} open — hold your price or raise it.`,
     });
   }

@@ -1,28 +1,27 @@
-import React, { useMemo, useState, useEffect, useCallback } from 'react';
-import { CalendarHeader } from './components/CalendarHeader';
-import { MonthCalendar } from './components/MonthCalendar';
-import { TimelineView } from './components/TimelineView';
-import { TabBar } from './components/TabBar';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { CalendarPage, View as CalendarView } from './components/CalendarPage';
+import { PARENT, SECTIONS, TabBar } from './components/TabBar';
 import { TopNav } from './components/TopNav';
 import { BookingDetailSheet } from './components/BookingDetailSheet';
 import { AppHeader } from './components/AppHeader';
 import { DashboardPage } from './components/DashboardPage';
-import { MorePage } from './components/MorePage';
+import { BusinessPage } from './components/BusinessPage';
+import { SettingsPage } from './components/SettingsPage';
 import { AnalyticsPage } from './components/AnalyticsPage';
 import { LoginPage } from './components/LoginPage';
 import { InvitePage } from './components/InvitePage';
 import { CleanerDashboard } from './components/CleanerDashboard';
 import { NotificationGate } from './components/NotificationGate';
-import { PeersPage } from './components/PeersPage';
+import { PeersPage, PeersSection } from './components/PeersPage';
 import { NotificationsPanel } from './components/NotificationsPanel';
 import { CleanersPage } from './components/CleanersPage';
 import { PropertiesPage } from './components/PropertiesPage';
 import { UsersPage } from './components/UsersPage';
 import { TodoPage } from './components/TodoPage';
-import { RatesPage } from './components/RatesPage';
+import { PricingSection, RatesPage } from './components/RatesPage';
 import { DirectBookingPage } from './components/DirectBookingPage';
 import { MoneyPage } from './components/MoneyPage';
-import { BookingsPage } from './components/BookingsPage';
+import { BookingsFilter, BookingsView } from './components/BookingsPage';
 import { WebsitePage } from './components/WebsitePage';
 import { MessagesPage } from './components/MessagesPage';
 
@@ -51,9 +50,19 @@ const TAB_PATHS: Record<string, string> = {
   smoobu: '/smoobu',
   todo: '/todo',
   rates: '/rates',
+  'rates-limits': '/rates/limits',
+  'rates-nights': '/rates/nights',
+  'rates-rules': '/rates/rules',
+  'rates-fees': '/rates/fees',
   peers: '/peers',
+  'peers-prices': '/peers/prices',
+  'peers-sales': '/peers/sales',
+  'peers-add': '/peers/add',
   direct: '/direct',
-  more: '/more',
+  business: '/business',
+  money: '/money',
+  website: '/website',
+  settings: '/settings',
 };
 
 /**
@@ -64,6 +73,8 @@ const TAB_PATHS: Record<string, string> = {
  * is what opening the app is.
  */
 const tabForPath = (pathname: string) => {
+  // "More" became Settings and Business.
+  if (pathname === '/more') return 'settings';
   const hit = Object.keys(TAB_PATHS).find((tab) => TAB_PATHS[tab] === pathname);
   return hit || 'home';
 };
@@ -96,7 +107,6 @@ const bookingIdForPath = (pathname: string): number | null => {
 };
 import { SmoobuConnectionPage } from './components/SmoobuConnectionPage';
 import { CleaningDaySheet } from './components/CleaningDaySheet';
-import { UserX, UserCheck, TriangleAlert, Check } from 'lucide-react';
 import { properties, bookings, Booking, loadCalendarData, cleaningDays, loadCleaningDays, dateKey } from './data/properties';
 import { loadDashboardData, setPropertyFilter, setOnDataChanged, lastSyncedAt } from './data/dashboard';
 import { setUnauthorizedHandler } from './data/session';
@@ -109,7 +119,7 @@ import { resyncPush } from './data/push';
 
 // Tabs that scope their content to a single property. The Calendar has its
 // own property picker in CalendarHeader; More has nothing to scope.
-const SHOWS_PROPERTY_FILTER = new Set(['home', 'analytics', 'messages', 'peers']);
+const SHOWS_PROPERTY_FILTER = new Set(['home', 'calendar', 'analytics', 'messages', 'business', 'money', 'todo']);
 
 /**
  * The window the cleaning picture is loaded over.
@@ -132,7 +142,6 @@ export function App() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [unread, setUnread] = useState(0);
   // School-term bands: off until asked for.
-  const [showSchoolHolidays, setShowSchoolHolidays] = useState(false);
 
   /**
    * One answer to an expired session, registered once.
@@ -145,11 +154,10 @@ export function App() {
     setUnauthorizedHandler(() => {
       setIsLoggedIn(false);
       setDataLoaded(false);
-      setNeedsCount(0);
     });
     return () => setUnauthorizedHandler(null);
   }, []);
-  const [needsCount, setNeedsCount] = useState<number | null>(0);
+  const [resultsTab, setResultsTab] = useState('overview');
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [syncFailed, setSyncFailed] = useState(false);
   // /invite/<token> — read once at mount, before anything else decides
@@ -159,11 +167,13 @@ export function App() {
     return m ? decodeURIComponent(m[1]) : null;
   });
   const [userRole, setUserRole] = useState<string>('');
+  // Nights picked on the calendar, for a payment link.
+  const [linkFor, setLinkFor] = useState<{ propertyId: number; from: string; to: string } | null>(null);
   const [pickedDay, setPickedDay] = useState<string | null>(null);
   // Set when the day sheet was opened from a bar, which already says
   // which property it is about.
   const [pickedFor, setPickedFor] = useState<{propertyId: number;reason: 'checkout' | 'checkin' | 'other';} | null>(null);
-  const [cleaningVersion, setCleaningVersion] = useState(0);
+  const [, setCleaningVersion] = useState(0);
   const [authChecked, setAuthChecked] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
   const [activeTab, setActiveTab] = useState(() =>
@@ -182,9 +192,9 @@ export function App() {
     () => bookingIdForPath(window.location.pathname)
   );
   // Calendar state (existing)
-  const [mode, setMode] = useState<'single' | 'multi'>('single');
   const [propertyId, setPropertyId] = useState<number>(0);
-  const [channelFilter, setChannelFilter] = useState<string>('all');
+  const [calendarView, setCalendarView] = useState<CalendarView>('days');
+  const [bookingsView, setBookingsView] = useState<BookingsView>('upcoming');
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   // Property filter lives in the top nav and applies across pages, so
   // switching tabs keeps the selection.
@@ -300,10 +310,6 @@ export function App() {
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => { if (alive && d) setMessagesUnread(d.unread || 0); })
         .catch(() => {});
-      fetch('/api/dashboard/today', { credentials: 'same-origin' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => { if (alive && d && Array.isArray(d.needs)) setNeedsCount(d.needs.length); })
-        .catch(() => {});
     };
     read();
     const t = setInterval(read, 60000);
@@ -346,22 +352,6 @@ export function App() {
     loadCleaningDays(...cleaningRange()).then(() => setCleaningVersion((v) => v + 1));
   }, [isLoggedIn, userRole, dashboardVersion]);
 
-  // Filter bookings based on channel — use dataLoaded as dep to re-compute after fetch.
-  // cleaningVersion is bumped after every later reload (a rate saved, a
-  // stay extended or cancelled); without it a new booking only showed
-  // on the grid after a page refresh.
-  const filteredBookings = useMemo(() => {
-    if (!dataLoaded) return [];
-    let filtered = bookings;
-    if (channelFilter !== 'all') {
-      filtered = filtered.filter((b) => b.type === channelFilter);
-    }
-    return filtered;
-  }, [channelFilter, dataLoaded, cleaningVersion]);
-  // For single mode, filter by property as well
-  const singleModeBookings = useMemo(() => {
-    return filteredBookings.filter((b) => b.propId === propertyId);
-  }, [filteredBookings, propertyId]);
   /**
    * Keep the address bar on the screen you are looking at.
    *
@@ -405,10 +395,37 @@ export function App() {
     setPendingBookingId(null);
   }, [pendingBookingId, dataLoaded]);
 
+  /**
+   * A page opened from another starts at its top, or at the part it was
+   * opened for. That part may still be loading, so it is looked for a while.
+   */
+  const mainRef = useRef<HTMLElement>(null);
+  const anchor = useRef('');
+  useEffect(() => {
+    if (!PARENT[activeTab] && activeTab !== 'business') return;
+    mainRef.current?.scrollTo(0, 0);
+    const id = anchor.current;
+    anchor.current = '';
+    if (!id) return;
+    let tries = 0;
+    const t = setInterval(() => {
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView();
+      if (el || ++tries > 50) clearInterval(t);
+    }, 100);
+    return () => clearInterval(t);
+  }, [activeTab]);
+  const goTo = (tab: string, part = '') => { anchor.current = part; setActiveTab(tab); };
+
+  // Those dates are for the visit they were picked for, not the next one.
+  useEffect(() => { if (activeTab !== 'direct') setLinkFor(null); }, [activeTab]);
+
   const getPageTitle = () => {
     switch (activeTab) {
+      case 'calendar':
+        return 'Calendar';
       case 'home':
-        return 'My Rentals';
+        return 'Home';
       case 'cleaners':
         return 'Cleaners';
       case 'analytics':
@@ -422,32 +439,40 @@ export function App() {
       case 'todo':
         return 'To do';
       case 'rates':
-        return 'Rates';
+        return 'Pricing';
       case 'peers':
-        return 'Competitors';
+        return 'Pricing';
+      case 'rates-limits':
+        return 'Pricing limits';
+      case 'rates-nights':
+        return 'Night by night';
+      case 'rates-rules':
+        return 'Price rules';
+      case 'rates-fees':
+        return 'Fees and prices';
+      case 'peers-prices':
+        return 'Prices compared';
+      case 'peers-sales':
+        return 'What they sold';
+      case 'peers-add':
+        return 'What to add';
       case 'direct':
         return 'Direct bookings';
       case 'money':
         return 'Money';
-      case 'bookings':
-        return 'Bookings';
       case 'website':
         return 'Website';
       case 'messages':
         return 'Messages';
-      case 'more':
-        return 'More';
+      case 'business':
+        return 'Business';
+      case 'settings':
+        return 'Settings';
       default:
         return '';
     }
   };
 
-  // Count of dashboard items needing attention (re-read each render; dashboardVersion drives re-renders)
-  // What the home screen actually lists, reported up by the panel that
-  // renders it. This was `needsAttention.length` — a separate
-  // client-side list that TodayPanel replaced but nothing unwired, so
-  // the tab badge, the page and the bell each gave a different answer.
-  const attentionCount = needsCount === null ? 0 : needsCount;
   /**
    * When the last full sync finished, held in state.
    *
@@ -458,10 +483,43 @@ export function App() {
    * Pressing Sync appeared to do nothing at all.
    */
   const syncedLabel = syncing ?
-  'Syncing…' :
+  'Updating…' :
   syncFailed ?
-  'Sync failed — tap to retry' :
-  syncedAt ? `Synced ${relativeTime(syncedAt)}` : 'Not synced yet';
+  'The last update failed. Tap to try again.' :
+  syncedAt ? `Updated ${relativeTime(syncedAt)}` : 'Not updated yet';
+
+  // A failed update has to be told apart from one that worked: Settings
+  // says so, and the button to it carries a dot.
+  const syncNow = async () => {
+    setSyncFailed(false);
+    const res = await fetch('/api/sync/bookings', { method: 'POST', credentials: 'same-origin' }).catch(() => null);
+    if (!res || !res.ok) return setSyncFailed(true);
+    await loadData();
+  };
+  const headerButtons = {
+    hasNotifications: unread > 0,
+    onOpenNotifications: () => setShowNotifications(true),
+    onOpenSettings: () => setActiveTab('settings'),
+    syncFailed,
+  };
+  // Prices are per house, so these pages always show one: the one picked
+  // there, else the one picked at the top of the app, else the first.
+  const pricing = activeTab.startsWith('rates') || activeTab.startsWith('peers');
+  const pricingHouse = properties.find((p) => p.id === ratesProperty) || properties.find((p) => p.id === globalPropertyFilter) || properties[0];
+  const propertyChoice = pricing ? (pricingHouse && {
+    properties: properties.map((p) => ({ id: p.id, name: p.name })),
+    selected: pricingHouse.id, one: true,
+    onChange: setRatesProperty,
+  }) : SHOWS_PROPERTY_FILTER.has(activeTab) ? {
+    properties: properties.map((p) => ({ id: p.id, name: p.name })),
+    selected: globalPropertyFilter,
+    onChange: (id: number) => { setGlobalPropertyFilter(id); setPropertyFilter(id); setRatesProperty(0); },
+  } : undefined;
+  const parent = PARENT[activeTab];
+  const back = parent ? {
+    label: parent === 'settings' ? 'Settings' : parent === 'rates' ? 'Pricing' : parent === 'peers' ? 'Competitors' : SECTIONS.find((s) => s.id === parent)?.label || 'Back',
+    onClick: () => setActiveTab(parent),
+  } : undefined;
 
   /**
    * Show a spinner while checking auth or loading data.
@@ -525,62 +583,27 @@ export function App() {
   return (
     <div className="flex flex-col h-screen overflow-hidden bg-[#F7F7F7] font-sans text-[#222222] antialiased">
       <TopNav
+        {...headerButtons}
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        hasNotifications={unread > 0}
-        onOpenNotifications={() => setShowNotifications(true)}
-        syncedLabel={syncedLabel}
-        propertyFilter={SHOWS_PROPERTY_FILTER.has(activeTab) ? {
-          properties: properties.map((p) => ({ id: p.id, name: p.name })),
-          selected: globalPropertyFilter,
-          onChange: (id) => { setGlobalPropertyFilter(id); setPropertyFilter(id); },
-        } : undefined}
-        onRefresh={async () => {
-          // The result was thrown away, so a sync that failed — no API
-          // key, Smoobu down — was indistinguishable from one that
-          // worked: same unchanged label either way.
-          setSyncFailed(false);
-          const res = await fetch('/api/sync/bookings', { method: 'POST', credentials: 'same-origin' });
-          if (!res.ok) return setSyncFailed(true);
-          await loadData();
-        }} />
-      {activeTab === 'calendar' ?
-      <CalendarHeader
-        mode={mode}
-        setMode={setMode}
-        propertyId={propertyId}
-        setPropertyId={setPropertyId}
-        channelFilter={channelFilter}
-        setChannelFilter={setChannelFilter}
-        showSchoolHolidays={showSchoolHolidays}
-        setShowSchoolHolidays={setShowSchoolHolidays} /> :
-
-
+        messagesBadge={messagesUnread}
+        back={back}
+        propertyFilter={propertyChoice} />
       <AppHeader
+        {...headerButtons}
         title={getPageTitle()}
-        propertyFilter={SHOWS_PROPERTY_FILTER.has(activeTab) ? {
-          properties: properties.map((p) => ({ id: p.id, name: p.name })),
-          selected: globalPropertyFilter,
-          onChange: (id) => { setGlobalPropertyFilter(id); setPropertyFilter(id); },
-        } : undefined}
-        onRefresh={async () => {
-          setSyncFailed(false);
-          const res = await fetch('/api/sync/bookings', { method: 'POST', credentials: 'same-origin' });
-          if (!res.ok) return setSyncFailed(true);
-          await loadData();
-        }}
-        hasNotifications={unread > 0}
-        onOpenNotifications={() => setShowNotifications(true)}
-        syncedLabel={syncedLabel} />
-      }
+        back={back}
+        // The calendar needs the height, and has this behind its own button.
+        propertyFilter={activeTab === 'calendar' ? undefined : propertyChoice}>
+        {activeTab === 'calendar' && calendarView === 'bookings' && <BookingsFilter view={bookingsView} onChange={setBookingsView} />}
+      </AppHeader>
 
-      <main className="flex-1 overflow-y-auto overflow-x-hidden pb-[64px] lg:pb-0">
+      <main ref={mainRef} className="flex-1 overflow-y-auto overflow-x-hidden pb-[64px] lg:pb-0">
         <div className="mx-auto w-full max-w-[1280px]">
         {activeTab === 'home' &&
         <DashboardPage
           key={dashboardVersion}
           onNavigate={setActiveTab}
-          onNeedsChange={setNeedsCount}
           propertyId={globalPropertyFilter}
           onOpenRates={(id) => { setRatesProperty(id); setActiveTab('rates'); }}
           onOpenBooking={(smoobuId) => {
@@ -601,116 +624,66 @@ export function App() {
           }} />
         }
 
-        {activeTab === 'calendar' && (
-        mode === 'single' ?
-        <>
-        {/* Gaps at the properties you are not looking at.
-            The grid is one property at a time, so a checkout with nobody
-            on it at the other one is invisible — I only found the 10 Aug
-            one by switching. The data covers every property already; this
-            is the only thing that was missing. */}
-        {(() => {
-          const elsewhere = Object.entries(cleaningDays).
-          filter(([date]) => date >= dateKey(new Date())).
-          flatMap(([date, day]) =>
-          (day.unmet || []).
-          filter((u) => u.property_id !== propertyId).
-          map((u) => ({ date, ...u }))).
-          sort((a, b) => a.date.localeCompare(b.date));
-          if (elsewhere.length === 0) return null;
-
-          const first = elsewhere[0];
-          return (
-            <button
-              onClick={() => setPropertyId(first.property_id)}
-              className="w-full mb-2 flex items-center gap-2 text-left px-3 py-2 rounded-[8px] border border-[#F0C36D] bg-[#FFFBEB] text-[13px] text-[#92400E]">
-              <UserX className="w-4 h-4 shrink-0" strokeWidth={2.25} />
-              <span className="flex-1 min-w-0">
-                {elsewhere.length === 1 ?
-                `${first.property_name} checks out on ${new Date(first.date + 'T00:00:00').toLocaleDateString('en-ZA', { day: 'numeric', month: 'short' })} with no cleaner` :
-                `${elsewhere.length} checkouts at other properties have no cleaner`}
-              </span>
-              <span className="shrink-0 font-semibold underline underline-offset-2">
-                Show {first.property_name}
-              </span>
-            </button>);
-
-        })()}
-
-        {/* A key, for the same reason the cleaner's calendar has one: a
-            mark you have to decode is a mark you ignore. */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 pb-2 text-[12px] text-[#717171]">
-          <span className="flex items-center gap-1.5">
-            <span className="flex items-center rounded-[4px] px-1 py-0.5 bg-[#FCEBEB] text-[#A32D2D]">
-              <UserX className="w-3.5 h-3.5" strokeWidth={2.25} />
-            </span>
-            Checks out, no cleaner
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="flex items-center rounded-[4px] px-1 py-0.5 bg-[#FAEEDA] text-[#854F0B]">
-              <TriangleAlert className="w-3.5 h-3.5" strokeWidth={2.25} />
-            </span>
-            Cleaner no longer available
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="flex items-center rounded-[4px] px-1 py-0.5 bg-[#EAF4F0] text-[#0F6E56]">
-              <Check className="w-3.5 h-3.5" strokeWidth={3} />
-            </span>
-            Confirmed
-          </span>
-          <span className="flex items-center gap-1.5">
-            <UserCheck className="w-3.5 h-3.5 text-[#717171]" strokeWidth={2.25} />
-            Asked, no answer yet
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-[5px] h-[5px] rounded-full bg-[#C9A227]" />
-            Public holiday
-          </span>
-          <span>Tap a day to send someone</span>
-        </div>
-        <MonthCalendar
-          propertyId={propertyId}
-          bookings={singleModeBookings}
-          onBookingClick={setSelectedBooking}
-          cleaningDays={cleaningDays}
-          showSchoolHolidays={showSchoolHolidays}
-          onDayClick={(d) => { setPickedFor(null); setPickedDay(dateKey(d)); }} />
-        </> :
-
-
-        <TimelineView
+        {activeTab === 'calendar' && dataLoaded &&
+        <CalendarPage
+          view={calendarView}
+          onView={setCalendarView}
+          bookingsView={bookingsView}
+          onBookingsView={setBookingsView}
           properties={properties}
-          bookings={filteredBookings}
-          onBookingClick={setSelectedBooking}
+          bookings={bookings}
+          propertyId={globalPropertyFilter}
+          onPropertyChange={(id) => { setGlobalPropertyFilter(id); setPropertyFilter(id); setRatesProperty(0); }}
           cleaningDays={cleaningDays}
-          onDayClick={(d, propId) => {
-            setPickedFor({ propertyId: propId, reason: 'checkout' });
-            setPickedDay(dateKey(d));
-          }} />)
-
+          onBookingClick={setSelectedBooking}
+          onOpenBooking={(smoobuId) => {
+            const hit = bookings.find((b) => b.smoobuId === smoobuId);
+            if (hit) return setSelectedBooking(hit);
+            setOpenMessageId(smoobuId);
+            setActiveTab('messages');
+          }}
+          onDayClick={(iso, pid) => { setPropertyId(pid); setPickedFor(null); setPickedDay(iso); }}
+          onChanged={async () => {
+            await loadCalendarData();
+            setCleaningVersion((v) => v + 1);
+          }}
+          onPaymentLink={(pid, from, to) => { setLinkFor({ propertyId: pid, from, to }); setActiveTab('direct'); }} />
         }
 
         {activeTab === 'cleaners' && <CleanersPage />}
-        {activeTab === 'analytics' && <AnalyticsPage propertyId={globalPropertyFilter} />}
+        {activeTab === 'business' &&
+        <BusinessPage
+          propertyId={globalPropertyFilter}
+          houses={properties}
+          isAdmin={userRole === 'admin'}
+          onNavigate={(tab) => { setResultsTab('overview'); setActiveTab(tab); }}
+          onOpenReviews={() => { setResultsTab('reviews'); setActiveTab('analytics'); }} />
+        }
+        {activeTab === 'analytics' && <AnalyticsPage propertyId={globalPropertyFilter} initialTab={resultsTab} />}
         {activeTab === 'properties' &&
         <PropertiesPage
           onOpenRates={(id) => { setRatesProperty(id); setActiveTab('rates'); }} />
         }
         {activeTab === 'users' && <UsersPage />}
         {activeTab === 'todo' && <TodoPage propertyId={globalPropertyFilter} />}
-        {activeTab === 'rates' && <RatesPage initialPropertyId={ratesProperty} />}
+        {activeTab.startsWith('rates') && pricingHouse &&
+        <RatesPage
+          key={`${pricingHouse.id}:${activeTab}`}
+          house={pricingHouse}
+          section={activeTab as PricingSection}
+          onNavigate={goTo}
+          onChanged={async () => {
+            await loadCalendarData();
+            setCleaningVersion((v) => v + 1);
+          }}
+          onPaymentLink={(pid, from, to) => { setLinkFor({ propertyId: pid, from, to }); setActiveTab('direct'); }} />
+        }
+        {activeTab.startsWith('peers') && pricingHouse &&
+        <PeersPage house={pricingHouse} section={activeTab as PeersSection} isAdmin={userRole === 'admin'} onNavigate={goTo} />
+        }
         {activeTab === 'money' && <MoneyPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
         {activeTab === 'website' && <WebsitePage />}
-        {activeTab === 'bookings' &&
-        <BookingsPage
-          propertyId={globalPropertyFilter}
-          onOpenBooking={(smoobuId) => {
-            const hit = bookings.find((b) => b.smoobuId === smoobuId);
-            if (hit) setSelectedBooking(hit);
-          }} />
-        }
-        {activeTab === 'direct' && <DirectBookingPage initialPropertyId={globalPropertyFilter || undefined} isAdmin={userRole === 'admin'} />}
-        {activeTab === 'peers' && <PeersPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
+        {activeTab === 'direct' && <DirectBookingPage initialPropertyId={linkFor?.propertyId || globalPropertyFilter || undefined} initialDates={linkFor || undefined} isAdmin={userRole === 'admin'} />}
         {activeTab === 'messages' &&
         <MessagesPage
           initialBookingId={openMessageId}
@@ -718,11 +691,17 @@ export function App() {
           propertyId={globalPropertyFilter} />
         }
         {activeTab === 'smoobu' && <SmoobuConnectionPage isAdmin={userRole === 'admin'} />}
-        {activeTab === 'more' && <MorePage onNavigate={setActiveTab} isAdmin={userRole === 'admin'} onLogout={() => { setIsLoggedIn(false); setDataLoaded(false); }} />}
+        {activeTab === 'settings' &&
+        <SettingsPage
+          onNavigate={setActiveTab}
+          syncedLabel={syncedLabel}
+          onSync={syncNow}
+          onLogout={() => { setIsLoggedIn(false); setDataLoaded(false); }} />
+        }
         </div>
       </main>
 
-      <TabBar activeTab={activeTab} onTabChange={setActiveTab} homeBadge={attentionCount} messagesBadge={messagesUnread} />
+      <TabBar activeTab={activeTab} onTabChange={setActiveTab} messagesBadge={messagesUnread} />
       <AddToHomeScreen />
 
       {activeTab === 'calendar' && pickedDay &&
@@ -771,7 +750,7 @@ export function App() {
       {/* Home opens bookings too — a property row and a "coming up" row
           are both about a stay. The sheet was drawn on the calendar only,
           so tapping one on Home did nothing visible at all. */}
-      {(activeTab === 'calendar' || activeTab === 'home' || activeTab === 'bookings') &&
+      {(activeTab === 'calendar' || activeTab === 'home') &&
       <BookingDetailSheet
         booking={selectedBooking}
         onClose={() => setSelectedBooking(null)}

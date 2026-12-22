@@ -161,7 +161,7 @@ test("each month keeps its own floor", async () => {
   await agent.put(`/api/properties/${lodge.id}/auto-pricing`)
     .send({ mode: 'occupancy', floor: 1200, floors: { [month]: 2200 }, max_step: 50, horizon: DAYS }).expect(200);
   await agent.put(`/api/properties/${lodge.id}/auto-pricing`)
-    .send({ mode: 'occupancy', floor: 1200, floors: { [month]: 2200 }, ceiling: 2100 }).expect(400, /above every floor/);
+    .send({ mode: 'occupancy', floor: 1200, floors: { [month]: 2200 }, ceiling: 2100 }).expect(400, /above every lowest price/);
   await agent.put(`/api/properties/${lodge.id}/auto-pricing`)
     .send({ mode: 'occupancy', floors: { [month]: 2200 } }).expect(400, /every month/);
 

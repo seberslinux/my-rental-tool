@@ -152,6 +152,10 @@ async function seedBookings([hilltop, loft]) {
       platform: 'Airbnb', price: 10400, commission: 1870, adults: 4, children: 0, country: 'DE' },
     { id: 990011, p: loft, guest: 'Pieter Maree', from: 10, to: 13,
       platform: 'Booking.com', price: 9300, commission: 1395, adults: 2, children: 0, country: 'ZA' },
+
+    // Smoobu does not send what Vrbo guests pay.
+    { id: 990012, p: hilltop, guest: 'Sarah Lind', from: 9, to: 13,
+      platform: 'VRBO', price: 0, commission: 0, adults: 2, children: 0, country: 'US' },
   ];
 
   // Two years of ordinary stays, so this year has a last year to be

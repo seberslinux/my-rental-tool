@@ -59,6 +59,32 @@ test('income compares the same days of both years, and says nothing in January',
   assert.equal(o.incomeSoFar({ bookings: b, today: '2027-01-20' }), null);
 });
 
+test('a month is compared with the same month last year, once most of it is known', () => {
+  const b = [
+    stay('2024-12-10', '2024-12-12', '', { converted_total_price: 1000 }),
+    stay('2025-12-10', '2025-12-12', '', { converted_total_price: 2000 }),
+    stay('2026-12-10', '2026-12-12', '', { converted_total_price: 2500 }),
+  ];
+  assert.deepEqual(o.monthOnMonth({ bookings: b, today: TODAY }), { label: 'December', change_pct: 25, direction: 'up' });
+  // Early in January the last month that says anything is December.
+  assert.equal(o.monthOnMonth({ bookings: b, today: '2026-01-05' }).change_pct, 100);
+  assert.equal(o.monthOnMonth({ bookings: b, today: '2026-11-20' }), null, 'no November last year');
+});
+
+test('how full a month ended counts only houses that had guests then', () => {
+  const properties = [house, { id: 2, name: 'New' }];
+  const bookings = [stay('2025-06-01', '2025-06-04', ''), stay('2026-02-01', '2026-02-15', '2026-01-20')];
+  const lastYear = o.againstLastYear({ properties, bookings, today: TODAY });
+  assert.equal(o.endedLastYear({ lastYear, bookings }).get('2027-02'), 50);
+});
+
+test('under ten points beside similar places is the same', () => {
+  assert.equal(o.besideOthers(50, 57), 'same');
+  assert.equal(o.besideOthers(71, 50), 'ahead');
+  assert.equal(o.besideOthers(13, 45), 'behind');
+  assert.equal(o.besideOthers(13, null), null);
+});
+
 const rate = (date, min_stay = 2, available = 1) => ({ property_id: 1, date, min_stay, available, price: 3000 });
 
 test('a gap shorter than the minimum stay is found, a bookable one is not', () => {

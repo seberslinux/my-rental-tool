@@ -1,84 +1,50 @@
 import React from 'react';
-import {
-  Home,
-  Calendar,
-  BrushCleaning,
-  BarChart2,
-  MessageCircle,
-  MoreHorizontal } from
-'lucide-react';
-interface TabBarProps {
+import { Icon, IconName } from './Icon';
+
+/** The four places everything lives. Used by the phone bar and the wide menu. */
+export const SECTIONS: { id: string; label: string; icon: IconName }[] = [
+{ id: 'home', label: 'Home', icon: 'home' },
+{ id: 'calendar', label: 'Calendar', icon: 'cal' },
+{ id: 'messages', label: 'Messages', icon: 'msg' },
+{ id: 'business', label: 'Business', icon: 'chart' }];
+
+/** The page each one opens from, and so where "back" goes. */
+export const PARENT: Record<string, string> = {
+  cleaners: 'home', todo: 'home', settings: 'home',
+  'rates-limits': 'rates', 'rates-nights': 'rates', 'rates-rules': 'rates', 'rates-fees': 'rates',
+  'peers-prices': 'peers', 'peers-sales': 'peers', 'peers-add': 'peers',
+  rates: 'business', peers: 'business', direct: 'business', website: 'business', money: 'business', analytics: 'business',
+  properties: 'settings', users: 'settings', smoobu: 'settings',
+};
+/** Which of the four is lit. Settings belongs to none of them. */
+export const sectionOf = (tab: string) => {
+  let at = tab;
+  while (at !== 'settings' && PARENT[at]) at = PARENT[at];
+  return at === 'settings' ? '' : at;
+};
+
+export function TabBar({ activeTab, onTabChange, messagesBadge = 0 }: {
   activeTab: string;
   onTabChange: (tab: string) => void;
-  homeBadge?: number;
   /** Conversations with a guest message nobody has opened. */
   messagesBadge?: number;
-}
-export function TabBar({ activeTab, onTabChange, homeBadge = 0, messagesBadge = 0 }: TabBarProps) {
-  const tabs = [
-  {
-    id: 'home',
-    label: 'Home',
-    icon: Home,
-    badge: homeBadge
-  },
-  {
-    id: 'calendar',
-    label: 'Calendar',
-    icon: Calendar
-  },
-  {
-    // Beside the calendar because it is read as often: a guest asking
-    // how to get in is waiting on you now, not at the end of the week.
-    id: 'messages',
-    label: 'Messages',
-    icon: MessageCircle,
-    badge: messagesBadge
-  },
-  {
-    id: 'cleaners',
-    label: 'Cleaners',
-    // Was Sparkles, which has become the universal "AI" glyph — on a nav
-    // bar it reads as an assistant feature rather than as the people who
-    // clean the flats. It was also the only non-literal icon in a row of
-    // a house, a calendar and a bar chart.
-    icon: BrushCleaning
-  },
-  {
-    id: 'analytics',
-    label: 'Analytics',
-    icon: BarChart2
-  },
-  {
-    id: 'more',
-    label: 'More',
-    icon: MoreHorizontal
-  }];
-
+}) {
+  const lit = sectionOf(activeTab);
   return (
-    <nav className="lg:hidden fixed bottom-0 left-0 right-0 h-[64px] pb-safe bg-white border-t border-[#EBEBEB] flex justify-around z-50">
-      {tabs.map((tab) => {
-        const isActive = activeTab === tab.id;
-        const Icon = tab.icon;
-        return (
-          <a
-            key={tab.id}
-            onClick={() => onTabChange(tab.id)}
-            className={`flex flex-col items-center justify-center gap-1 cursor-pointer flex-1 pt-2 relative transition-colors ${isActive ? 'text-[#FF385C]' : 'text-[#717171] hover:text-[#222222]'}`}>
-            
-            <Icon
-              className="w-[22px] h-[22px]"
-              strokeWidth={isActive ? 2 : 1.5} />
-            
-            <span className="text-[10px]">{tab.label}</span>
-            {(tab.badge ?? 0) > 0 &&
-            <span className="absolute top-[6px] left-[calc(50%+5px)] bg-[#D93900] text-white text-[10px] font-bold min-w-[16px] h-[16px] rounded-full flex items-center justify-center px-1 border-2 border-white leading-none">
-                {tab.badge}
-              </span>
-            }
-          </a>);
-
-      })}
+    <nav aria-label="Main menu" className="lg:hidden fixed bottom-0 left-0 right-0 h-[64px] pb-safe bg-white border-t border-[#EBEBEB] flex z-50">
+      {SECTIONS.map((s) =>
+      <button
+        key={s.id}
+        onClick={() => onTabChange(s.id)}
+        aria-current={lit === s.id ? 'page' : undefined}
+        className={`relative flex-1 flex flex-col items-center justify-center gap-[3px] text-[12px] ${lit === s.id ? 'text-[#D91C45] font-semibold' : 'text-[#5F5F5F]'}`}>
+          <Icon name={s.icon} size={22} stroke={lit === s.id ? 2 : 1.6} />
+          {s.label}
+          {s.id === 'messages' && messagesBadge > 0 &&
+        <span aria-label={`${messagesBadge} unread`} className="absolute top-1 left-[calc(50%+5px)] min-w-[16px] h-4 px-1 rounded-full bg-[#C23300] text-white text-[11px] font-bold leading-4 text-center">{messagesBadge}</span>
+        }
+        </button>
+      )}
     </nav>);
 
 }
