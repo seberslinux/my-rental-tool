@@ -25,6 +25,7 @@ import { DirectBookingPage } from './components/DirectBookingPage';
 import { DirectNew } from './components/DirectNew';
 import { DirectSetup } from './components/DirectSetup';
 import { MoneyPage } from './components/MoneyPage';
+import { MoneyCosts } from './components/MoneyCosts';
 import { BookingsFilter, BookingsView } from './components/BookingsPage';
 import { WebsitePage } from './components/WebsitePage';
 import { MessagesPage } from './components/MessagesPage';
@@ -68,6 +69,7 @@ const TAB_PATHS: Record<string, string> = {
   'direct-setup': '/direct/setup',
   business: '/business',
   money: '/money',
+  'money-costs': '/money/costs',
   website: '/website',
   settings: '/settings',
 };
@@ -126,7 +128,7 @@ import { resyncPush } from './data/push';
 
 // Tabs that scope their content to a single property. The Calendar has its
 // own property picker in CalendarHeader; More has nothing to scope.
-const SHOWS_PROPERTY_FILTER = new Set(['home', 'calendar', 'analytics', 'reviews', 'messages', 'business', 'money', 'todo']);
+const SHOWS_PROPERTY_FILTER = new Set(['home', 'calendar', 'analytics', 'reviews', 'messages', 'business', 'money', 'money-costs', 'todo']);
 
 /**
  * The window the cleaning picture is loaded over.
@@ -473,6 +475,8 @@ export function App() {
         return 'Direct setup';
       case 'money':
         return 'Money';
+      case 'money-costs':
+        return 'Costs';
       case 'website':
         return 'Website';
       case 'messages':
@@ -539,7 +543,7 @@ export function App() {
   undefined;
   const parent = PARENT[activeTab];
   const back = parent ? {
-    label: parent === 'settings' ? 'Settings' : parent === 'rates' ? 'Pricing' : parent === 'peers' ? 'Competitors' : parent === 'direct' ? 'Direct bookings' : SECTIONS.find((s) => s.id === parent)?.label || 'Back',
+    label: parent === 'settings' ? 'Settings' : parent === 'rates' ? 'Pricing' : parent === 'peers' ? 'Competitors' : parent === 'direct' ? 'Direct bookings' : parent === 'money' ? 'Money' : SECTIONS.find((s) => s.id === parent)?.label || 'Back',
     onClick: () => setActiveTab(parent),
   } : undefined;
 
@@ -710,7 +714,8 @@ export function App() {
         {activeTab.startsWith('peers') && pricingHouse &&
         <PeersPage house={pricingHouse} section={activeTab as PeersSection} isAdmin={userRole === 'admin'} onNavigate={goTo} />
         }
-        {activeTab === 'money' && <MoneyPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
+        {activeTab === 'money' && <MoneyPage propertyId={globalPropertyFilter} onOpen={goTo} />}
+        {activeTab === 'money-costs' && <MoneyCosts propertyId={globalPropertyFilter} houses={properties} isAdmin={userRole === 'admin'} />}
         {activeTab === 'website' && <WebsitePage />}
         {activeTab === 'direct' && <DirectBookingPage isAdmin={userRole === 'admin'} onOpen={goTo} />}
         {activeTab === 'direct-new' && <DirectNew houses={properties} start={linkFor || { propertyId: globalPropertyFilter }} />}

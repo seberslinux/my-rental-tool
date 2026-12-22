@@ -1,5 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { apiGet } from '../data/session';
+import React, { useState } from 'react';
+import { useLoad } from '../data/direct';
+import { ChannelType } from '../data/properties';
+import { ChannelIcon } from './ChannelIcon';
+import { Group } from './MenuList';
+import { BTN, NOTE, PAGE, Row, Stats, cash, monthOf, nextDay, shortDate, span } from './PricingParts';
 
 /**
  * Money: what is coming in and when, then what came in each month.
@@ -10,174 +14,102 @@ import { apiGet } from '../data/session';
  * a deposit's balance can be overdue.
  */
 
-type Channel = 'Airbnb' | 'Booking.com' | 'VRBO';
-interface Rule { from: 'check_in' | 'check_out'; days: number; }
+export type Channel = 'Airbnb' | 'Booking.com' | 'VRBO';
+export interface Rule { from: 'check_in' | 'check_out'; days: number }
 interface Payout {
-  date: string; property: string; property_id: number; guest: string; channel: string;
+  date: string; property: string; guest: string; channel: string;
   check_in: string; check_out: string; amount: number; status: 'received' | 'expected' | 'overdue';
   kind: 'payout' | 'payment' | 'deposit' | 'balance'; booking_id: number;
 }
-interface Month { month: string; Airbnb: number; 'Booking.com': number; VRBO: number; Direct: number; total: number; }
-interface Overview {
+type Split = { [channel in Channel | 'Direct']: number } & { month: string; total: number };
+export interface Overview {
   currency: string; today: string; rules: Record<Channel, Rule>;
   totals: { overdue: number; next_7: number; next_14: number; next_30: number; this_month: number };
-  upcoming: Payout[]; months: Month[];
+  upcoming: Payout[]; months: Split[]; focus: Split;
 }
 
-const CARD = 'bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)]';
-const SECTION = 'text-[12px] font-semibold uppercase tracking-[0.5px] text-[#B0B0B0] pb-2';
-const CHANNELS: Channel[] = ['Airbnb', 'Booking.com', 'VRBO'];
-const COLOURS: Record<string, string> = { Airbnb: '#FF5A5F', 'Booking.com': '#003580', VRBO: '#1C4695', Direct: '#008A05' };
+const BLUE = '#3A6EA5';
+const ALL: (Channel | 'Direct')[] = ['Airbnb', 'Booking.com', 'VRBO', 'Direct'];
+const TYPE: Record<string, ChannelType> = { Airbnb: 'airbnb', 'Booking.com': 'bcom', VRBO: 'vrbo', Direct: 'direct' };
+export const channelName = (c: string) => (c === 'VRBO' ? 'Vrbo' : c);
+export const ruleText = (r: Rule) => `${r.days} ${r.days === 1 ? 'day' : 'days'} after ${r.from === 'check_in' ? 'check-in' : 'check-out'}`;
+export const useMoney = (propertyId: number) => useLoad<Overview>(`/api/money${propertyId ? `?property_id=${propertyId}` : ''}`);
 
-const money = (n: number, cur = 'ZAR') => `${cur === 'ZAR' ? 'R' : `${cur} `}${Math.round(n).toLocaleString('en-ZA')}`;
-const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' });
-const monthName = (ym: string) => new Date(`${ym}-15T12:00:00`).toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' });
-const what = (p: Payout) => (p.kind === 'balance' ? 'Balance' : p.kind === 'deposit' ? 'Deposit' : p.kind === 'payment' ? 'Paid direct' : 'Payout');
-
-function Tile({ label, value, tone }: { label: string; value: string; tone?: 'bad' }) {
-  return (
-    <div className={`${CARD} p-3`}>
-      <div className="text-[12px] text-[#717171]">{label}</div>
-      <div className={`text-[20px] font-semibold tabular-nums ${tone === 'bad' ? 'text-[#C13515]' : 'text-[#222222]'}`}>{value}</div>
-    </div>
-  );
-}
-
-function Rules({ rules, onSaved }: { rules: Record<Channel, Rule>; onSaved: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState(rules);
-  const [note, setNote] = useState('');
-  useEffect(() => setDraft(rules), [rules]);
-  const save = async () => {
-    setNote('');
-    const res = await fetch('/api/money/rules', {
-      method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(draft),
-    });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok) { setNote(j.error || 'Could not save'); return; }
-    setNote('Saved'); onSaved();
-  };
-  return (
-    <div className="text-[13px] text-[#717171] mt-3">
-      <button onClick={() => setOpen(!open)} className="underline">{open ? 'Close' : 'When each channel pays out'}</button>
-      {open && (
-        <div className={`${CARD} p-3 mt-2 grid gap-2`}>
-          {CHANNELS.map((c) => (
-            <div key={c} className="flex items-center gap-2 flex-wrap text-[14px] text-[#222222]">
-              <span className="w-[100px]">{c}</span>
-              <input type="number" min={0} max={60} value={draft[c].days} aria-label={`${c} days`}
-                onChange={(e) => setDraft({ ...draft, [c]: { ...draft[c], days: Number(e.target.value) } })}
-                className="w-[64px] h-[32px] px-2 border border-[#DDDDDD] rounded-[8px]" />
-              <span>days after</span>
-              <select value={draft[c].from} aria-label={`${c} counted from`}
-                onChange={(e) => setDraft({ ...draft, [c]: { ...draft[c], from: e.target.value as Rule['from'] } })}
-                className="h-[32px] px-2 border border-[#DDDDDD] rounded-[8px] bg-white">
-                <option value="check_in">check-in</option>
-                <option value="check_out">check-out</option>
-              </select>
-            </div>
-          ))}
-          <div className="flex items-center gap-3">
-            <button onClick={save} className="px-4 h-[32px] rounded-[8px] bg-[#222222] text-white text-[14px] font-semibold">Save</button>
-            <span>{note}</span>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function MoneyPage({ propertyId = 0, isAdmin = false }: { propertyId?: number; isAdmin?: boolean }) {
-  const [data, setData] = useState<Overview | null>(null);
-  const [error, setError] = useState('');
-  const load = useCallback(() => {
-    apiGet<Overview>(`/api/money${propertyId ? `?property_id=${propertyId}` : ''}`)
-      .then((d) => { setData(d); setError(''); })
-      .catch(() => setError('Could not load the money overview.'));
-  }, [propertyId]);
-  useEffect(() => { load(); }, [load]);
-
-  if (error) return <div className="p-4 text-[14px] text-[#C13515]">{error}</div>;
-  if (!data) return <div className="p-4 text-[14px] text-[#717171]">Loading…</div>;
+export function MoneyPage({ propertyId = 0, onOpen }: { propertyId?: number; onOpen: (tab: string, part?: string) => void }) {
+  const { data, failed, load } = useMoney(propertyId);
+  const [later, setLater] = useState(false);
+  const [earlier, setEarlier] = useState(false);
+  if (failed) return <div className={`${PAGE} flex items-center gap-3`}><p className={`${NOTE} flex-1`}>Could not read the payments just now.</p><button type="button" onClick={load} className={BTN}>Try again</button></div>;
+  if (!data) return <div className={PAGE}><p role="status" className={NOTE}>Reading the payments…</p></div>;
   const cur = data.currency;
-
-  // The payouts to come, grouped by the week they land in.
-  const weeks: { label: string; items: Payout[] }[] = [];
-  for (const p of data.upcoming) {
-    const label = p.status === 'overdue' ? 'Overdue'
-      : p.date <= addDays(data.today, 7) ? 'Next 7 days'
-      : p.date <= addDays(data.today, 14) ? 'In 8 to 14 days'
-      : p.date <= addDays(data.today, 30) ? 'In 15 to 30 days' : 'Later';
-    let w = weeks.find((x) => x.label === label);
-    if (!w) { w = { label, items: [] }; weeks.push(w); }
-    w.items.push(p);
-  }
-  const order = ['Overdue', 'Next 7 days', 'In 8 to 14 days', 'In 15 to 30 days', 'Later'];
-  weeks.sort((a, b) => order.indexOf(a.label) - order.indexOf(b.label));
-
+  const upcoming = data.upcoming.filter((p) => p.amount > 0);
+  const sum = (ps: Payout[]) => cash(ps.reduce((s, p) => s + p.amount, 0), cur);
+  const overdue = upcoming.filter((p) => p.status === 'overdue');
+  const between = (from: number, to: number) => upcoming.filter((p) => p.status !== 'overdue' && p.date > nextDay(data.today, from) && p.date <= nextDay(data.today, to));
+  const groups: [string, Payout[]][] = [
+  ['Overdue', overdue],
+  ['Next 7 days', upcoming.filter((p) => p.status !== 'overdue' && p.date <= nextDay(data.today, 7))],
+  ['In 8 to 14 days', between(7, 14)], ['In 15 to 30 days', between(14, 30)]];
+  const rest = between(30, 9999);
+  if (later) groups.push(['Later', rest]);
+  const shown = groups.filter(([, ps]) => ps.length > 0);
+  const note = 'Dates follow each channel’s payout timing. They are not read from your bank.';
+  const focus = ALL.filter((c) => data.focus[c] > 0).sort((a, b) => data.focus[b] - data.focus[a]);
   return (
-    <div className="max-w-[900px] mx-auto px-4 py-4">
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mb-2">
-        <Tile label="Overdue" value={money(data.totals.overdue, cur)} tone={data.totals.overdue > 0 ? 'bad' : undefined} />
-        <Tile label="Next 7 days" value={money(data.totals.next_7, cur)} />
-        <Tile label="Next 14 days" value={money(data.totals.next_14, cur)} />
-        <Tile label="Next 30 days" value={money(data.totals.next_30, cur)} />
-        <Tile label="In this month" value={money(data.totals.this_month, cur)} />
-      </div>
-      <div className="text-[12px] text-[#717171] mb-5">
-        Net of commission, bank charges and VAT. Channel dates are expected from each channel's payout timing, not read from the bank.
-        {isAdmin && <Rules rules={data.rules} onSaved={load} />}
-      </div>
+    <div className={PAGE}>
+      <Group title="Coming in" right="After fees">
+        <Stats items={[{ value: cash(data.totals.next_7, cur), label: 'next 7 days' }, { value: cash(data.totals.next_14, cur), label: 'next 14 days' }, { value: cash(data.totals.next_30, cur), label: 'next 30 days' }]} />
+        <Row title="Overdue" lines={[overdue.length ? 'Money that should have arrived' : 'Nothing is late']} right={cash(data.totals.overdue, cur)} />
+        <Row title={`Arrived in ${monthOf(data.today)}`} right={cash(data.totals.this_month, cur)} />
+      </Group>
 
-      <div className={SECTION}>Coming in</div>
-      <div className={`${CARD} overflow-hidden mb-6`}>
-        {weeks.length === 0 && <div className="p-4 text-[14px] text-[#717171]">Nothing expected in the next 90 days.</div>}
-        {weeks.map((w) => (
-          <div key={w.label}>
-            <div className={`px-4 py-2 text-[12px] font-semibold ${w.label === 'Overdue' ? 'text-[#C13515] bg-[#FFF5F5]' : 'text-[#717171] bg-[#F7F7F7]'}`}>
-              {w.label} · {money(w.items.reduce((s, p) => s + p.amount, 0), cur)}
-            </div>
-            {w.items.map((p, i) => (
-              <div key={`${p.booking_id}-${p.kind}-${i}`} className="flex items-center gap-3 px-4 py-2.5 border-t border-[#F0F0F0] text-[14px]">
-                <span className="w-[92px] shrink-0 text-[#717171] tabular-nums">{day(p.date)}</span>
-                <span className="w-[8px] h-[8px] rounded-full shrink-0" style={{ background: COLOURS[p.channel] || '#B0B0B0' }} />
-                <div className="flex-1 min-w-0">
-                  <div className="truncate text-[#222222]">{p.guest || 'Guest'} · {p.property}</div>
-                  <div className="text-[12px] text-[#717171]">{what(p)} · {p.channel} · stay {day(p.check_in)} to {day(p.check_out)}</div>
+      {shown.map(([title, ps], i) =>
+      <Group key={title} title={title} right={sum(ps)} note={i === shown.length - 1 ? note : undefined}>
+          {ps.map((p, n) => <PayoutRow key={`${p.booking_id}-${p.kind}-${n}`} p={p} cur={cur} house={!propertyId} />)}
+        </Group>
+      )}
+      {shown.length === 0 && <p className={`${NOTE} mb-[22px]`}>Nothing is expected in the next 30 days.</p>}
+      {rest.length > 0 && !later && <button type="button" onClick={() => setLater(true)} className={`${BTN} -mt-2 mb-[22px]`}>Show later payments, {sum(rest)}</button>}
+
+      {(focus.length > 0 || data.months.length > 0) &&
+      <Group title={`${monthOf(data.focus.month)} by channel`} right="Expected">
+          {focus.length > 0 ?
+        <div className="px-4 py-2.5">
+              {focus.map((c) =>
+          <div key={c} className="grid grid-cols-[92px_minmax(0,136px)_1fr] sm:grid-cols-[140px_minmax(0,1fr)_84px] gap-2.5 items-center h-7 text-[13px] text-[#222222]">
+                  <span>{channelName(c)}</span>
+                  <span className="h-3 rounded-full bg-[#F0F0F0] overflow-hidden"><span className="block h-full rounded-full" style={{ width: `${100 * data.focus[c] / data.focus[focus[0]]}%`, background: BLUE }} /></span>
+                  <span className="text-right font-semibold tabular-nums">{cash(data.focus[c], cur)}</span>
                 </div>
-                <span className={`tabular-nums font-semibold ${p.status === 'overdue' ? 'text-[#C13515]' : 'text-[#222222]'}`}>{money(p.amount, cur)}</span>
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
+          )}
+            </div> :
+        <p className={`${NOTE} px-4 py-3`}>Nothing expected yet.</p>}
+          {data.months.length > 0 &&
+        <Row title="Earlier months" lines={['Each month by channel']} onClick={() => setEarlier(!earlier)} expanded={earlier} />}
+          {earlier && data.months.map((m) =>
+        <Row key={m.month} title={`${monthOf(m.month)} ${m.month.slice(0, 4)}`} right={cash(m.total, cur)}
+        lines={[ALL.filter((c) => m[c]).map((c) => `${channelName(c)} ${cash(m[c], cur)}`).join(', ')]} />)}
+        </Group>
+      }
 
-      <div className={SECTION}>Came in, by month</div>
-      <div className={`${CARD} overflow-x-auto`}>
-        <table className="w-full text-[14px]">
-          <thead>
-            <tr className="text-[12px] text-[#717171] text-right">
-              <th className="text-left px-4 py-2 font-normal">Month</th>
-              {[...CHANNELS, 'Direct'].map((c) => <th key={c} className="px-3 py-2 font-normal">{c}</th>)}
-              <th className="px-4 py-2 font-normal">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.months.map((m) => (
-              <tr key={m.month} className="border-t border-[#F0F0F0] text-right tabular-nums">
-                <td className="text-left px-4 py-2">{monthName(m.month)}</td>
-                {[...CHANNELS, 'Direct'].map((c) => <td key={c} className="px-3 py-2 text-[#717171]">{m[c as keyof Month] ? money(Number(m[c as keyof Month]), cur) : '–'}</td>)}
-                <td className="px-4 py-2 font-semibold">{money(m.total, cur)}</td>
-              </tr>
-            ))}
-            {data.months.length === 0 && <tr><td colSpan={6} className="px-4 py-3 text-[#717171]">Nothing yet.</td></tr>}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
+      <Group title="More">
+        <Row title="Costs and what is left" lines={['Cleaning, supplies, repairs, monthly costs']} onClick={() => onOpen('money-costs')} />
+        <Row title="When channels pay" lines={[`Airbnb ${ruleText(data.rules.Airbnb)}, Booking.com ${ruleText(data.rules['Booking.com'])}`]} onClick={() => onOpen('money-costs', 'rules')} />
+      </Group>
+    </div>);
+
 }
 
-function addDays(ymd: string, n: number) {
-  return new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+function PayoutRow({ p, cur, house }: { p: Payout; cur: string; house: boolean }) {
+  const [open, setOpen] = useState(false);
+  const late = p.status === 'overdue';
+  const what = { payout: '', payment: 'Paid direct. ', deposit: 'Deposit. ', balance: 'Balance. ' }[p.kind];
+  return (
+    <Row
+      icon={<ChannelIcon type={TYPE[p.channel] || 'direct'} size={32} />} title={p.guest || 'Guest'} right={cash(p.amount, cur)}
+      lines={[
+      <span className={late ? 'text-[#991B1B]' : ''}>{what}{late ? 'Was due' : 'Expected'} {shortDate(p.date)}</span>,
+      open && `${house ? `${p.property}. ` : ''}Stay from ${span(p.check_in, p.check_out)}`]}
+      onClick={() => setOpen(!open)} expanded={open} />);
+
 }
