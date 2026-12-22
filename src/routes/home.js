@@ -15,7 +15,7 @@ const { getApiKeyForUser, getApiKeyForProperty } = require('../services/api-key-
 const smoobu = require('../services/smoobu');
 const { ratesForApartment, normalizeRate } = require('../services/rate-sync');
 const { threads, waitingForAnswer, settle } = require('../services/guest-messages');
-const { outlook } = require('../services/outlook');
+const { outlook, business } = require('../services/outlook');
 const summary = require('../services/home-summary');
 const ai = require('../services/ai-assist');
 
@@ -67,6 +67,17 @@ router.get('/outlook', async (req, res) => {
     res.json({ outlook: o, summary: have || summary.byRule(o), write: !only && !have && ai.available() });
   } catch (err) {
     console.error('Home: outlook failed —', err.message);
+    res.status(500).json({ error: 'Could not work out how you are doing' });
+  }
+});
+
+/** The figures on the Business page. */
+router.get('/business', async (req, res) => {
+  try {
+    const ids = (await myProperties(req, Number(req.query.property_id) || 0)).map((p) => p.id);
+    res.json({ standing: ids.length ? await business(ids) : null });
+  } catch (err) {
+    console.error('Business page failed —', err.message);
     res.status(500).json({ error: 'Could not work out how you are doing' });
   }
 });

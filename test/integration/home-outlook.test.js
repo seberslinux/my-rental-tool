@@ -111,3 +111,15 @@ test('only guests who want an answer are waiting, until one is settled', async (
   mock.setThreads([thread(a, 13, 'And where is the lighter?')]);
   assert.deepEqual(await get(), ['Louise'], 'a new question starts afresh');
 });
+
+test('Business shows the year for your houses only, and leaves out what it cannot compare', async () => {
+  const { agent, lodge, other } = await setup();
+  await seedBooking({ property: lodge, check_in: todayISO(), check_out: inDays(1), total_price: 5000 });
+  await seedBooking({ property: other, check_in: todayISO(), check_out: inDays(1), total_price: 90000 });
+  const { standing } = (await agent.get('/api/home/business').expect(200)).body;
+  assert.ok(standing.kept_this_year > 0 && standing.kept_this_year <= 5000, String(standing.kept_this_year));
+  assert.deepEqual([standing.income, standing.month, standing.rating, standing.similar], [null, null, null, []]);
+  assert.ok(standing.last_year.every((m) => m.last_year === null && m.ended_pct === null));
+  const theirs = (await agent.get(`/api/home/business?property_id=${other.id}`).expect(200)).body;
+  assert.equal(theirs.standing, null);
+});

@@ -145,6 +145,46 @@ function incomeSoFar({ bookings, today }) {
   return { this_year: Math.round(now), last_year: Math.round(before), change_pct: Math.abs(pct), direction: pct > 0 ? 'up' : pct < 0 ? 'down' : 'same' };
 }
 
+/**
+ * One month's income against the same month last year: this month once
+ * most of it is known, and the one before it until then. Null without a
+ * last year to compare with.
+ */
+function monthOnMonth({ bookings, today }) {
+  const t = utc(today);
+  const back = t.getUTCDate() <= 15 ? 1 : 0;
+  const from = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() - back, 1));
+  const to = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() - back + 1, 1));
+  const now = revenueInWindow(bookings, ymd(from), ymd(to), { net: true });
+  const before = revenueInWindow(bookings, yearBefore(ymd(from)), yearBefore(ymd(to)), { net: true });
+  if (!(before > 0)) return null;
+  const pct = Math.round((100 * (now - before)) / before);
+  return {
+    label: from.toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' }),
+    change_pct: Math.abs(pct), direction: pct > 0 ? 'up' : pct < 0 ? 'down' : 'same',
+  };
+}
+
+/** How full each month ended a year ago, over the houses that had guests then. */
+function endedLastYear({ lastYear, bookings }) {
+  const ids = new Set(lastYear.houses.filter((h) => h.has_history).map((h) => h.id));
+  if (!ids.size) return new Map();
+  const mine = bookings.filter((b) => ids.has(b.property_id));
+  return new Map(lastYear.months.map((m) => {
+    const [y, mo] = m.key.split('-').map(Number);
+    const from = ymd(new Date(Date.UTC(y - 1, mo - 1, 1)));
+    const to = ymd(new Date(Date.UTC(y - 1, mo, 1)));
+    const nights = Math.round((utc(to) - utc(from)) / 864e5) * ids.size;
+    return [m.key, Math.round((100 * nightsBooked(mine, from, to)) / nights)];
+  }));
+}
+
+/** A house against its similar places. Under ten points is no difference. */
+function besideOthers(own, others) {
+  if (own == null || others == null) return null;
+  return Math.abs(own - others) < BEHIND_POINTS ? 'same' : own > others ? 'ahead' : 'behind';
+}
+
 /** How full each house is on Airbnb beside the middle of its similar places. */
 function againstSimilar({ properties, taken, today }) {
   return properties.map((p) => ({
@@ -279,11 +319,10 @@ function inWords({ lastYear, similar = [] }) {
 }
 
 /** The rows, for the properties somebody may see. */
-async function load(propertyIds, today) {
+async function load(propertyIds, today, since = `${Number(today.slice(0, 4)) - 1}-01-01`) {
   const quiet = (p) => p.catch((err) => { console.error('Outlook: a lookup failed —', err.message); return []; });
   const windows = months(today);
   const end = windows[windows.length - 1].to;
-  const from = `${Number(today.slice(0, 4)) - 1}-01-01`;
 
   const [properties, bookings, blocks, rates, taken, seen] = await Promise.all([
     getAll('SELECT id, name FROM properties WHERE id = ANY($1) ORDER BY name', [propertyIds]),
@@ -292,7 +331,7 @@ async function load(propertyIds, today) {
               b.price_per_night, b.length_of_stay, b.currency, b.commission, ${FEE_COLUMNS}
          FROM bookings b JOIN properties p ON p.id = b.property_id
         WHERE b.property_id = ANY($1) AND b.status = 'confirmed' AND b.check_out > $2`,
-      [propertyIds, from]
+      [propertyIds, since]
     ),
     quiet(getAll('SELECT property_id, date, end_date FROM blocked_dates WHERE property_id = ANY($1) AND released_at IS NULL', [propertyIds])),
     quiet(getAll(
@@ -336,7 +375,48 @@ async function outlook(propertyIds, today = new Date().toISOString().slice(0, 10
   };
 }
 
+/**
+ * The Business page's figures: the comparison Home is written from, plus
+ * what the year brings in and how the months ended last year.
+ */
+async function business(propertyIds, today = new Date().toISOString().slice(0, 10)) {
+  const { bulkConvert, getDisplayCurrency } = require('./exchange-rates');
+  const year = Number(today.slice(0, 4));
+  // From the December before last: early January compares two Decembers.
+  const rows = await load(propertyIds, today, `${year - 2}-12-01`);
+  const currency = await getDisplayCurrency();
+  await bulkConvert(rows.bookings, currency);
+
+  const lastYear = againstLastYear({ ...rows, today });
+  const ended = endedLastYear({ lastYear, bookings: rows.bookings });
+  const [own, offer] = await Promise.all([
+    getAll(
+      `SELECT DISTINCT ON (l.id) p.name AS property, ROUND(s.rating::numeric, 1)::float AS rating, s.reviews
+         FROM peer_listing_snapshots s
+         JOIN peer_listings l ON l.id = s.listing_id AND l.is_own AND l.active
+         JOIN properties p ON p.id = l.property_id
+        WHERE l.property_id = ANY($1) AND s.rating IS NOT NULL AND s.reviews > 0
+        ORDER BY l.id, s.taken_at DESC`,
+      [propertyIds]
+    ).catch((err) => { console.error('Business: ratings failed —', err.message); return []; }),
+    getAll('SELECT percent FROM return_offer WHERE id = 1').catch(() => []),
+  ]);
+  return {
+    today, currency,
+    kept_this_year: Math.round(revenueInWindow(rows.bookings, `${year}-01-01`, `${year + 1}-01-01`, { net: true })),
+    income: incomeSoFar({ bookings: rows.bookings, today }),
+    month: monthOnMonth({ bookings: rows.bookings, today }),
+    last_year: lastYear.months.map((m) => ({ ...m, ended_pct: ended.has(m.key) ? ended.get(m.key) : null })),
+    similar: againstSimilar({ ...rows, today }).map((h) => ({
+      ...h, months: h.months.map((m) => ({ ...m, verdict: besideOthers(m.own_pct, m.similar_pct) })),
+    })),
+    // The house with the most reviews says the most.
+    rating: own.sort((a, b) => b.reviews - a.reviews)[0] || null,
+    offer_percent: offer[0] ? Number(offer[0].percent) : null,
+  };
+}
+
 module.exports = {
-  outlook, months, nightsBooked, verdict, againstLastYear, incomeSoFar, againstSimilar,
+  outlook, business, monthOnMonth, endedLastYear, besideOthers, months, nightsBooked, verdict, againstLastYear, incomeSoFar, againstSimilar,
   tooShortToBook, worthChanging, inWords,
 };

@@ -26,7 +26,6 @@ import { HomeOutlook } from './HomeOutlook';
  * two slower ones, so neither can hold up the list of arrivals.
  */
 
-interface Need {key: string;action: {property_id?: number;date?: string;};}
 interface Risk {key: string;tone: 'red' | 'amber';text: string;nav?: string;}
 interface House {
   cleans: number;cleans_until: string | null;
@@ -63,8 +62,8 @@ interface Waiting {
   latest: {id: number;text: string;at: string | null;};
 }
 
-export const CARD = 'bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)]';
-export const HEADING = 'text-[12px] font-semibold uppercase tracking-[0.5px] text-[#8A8A8A] pb-2';
+export const CARD = 'bg-white rounded-[12px] border border-[#EBEBEB]';
+export const HEADING = 'text-[15px] font-semibold text-[#222222] pb-2';
 const LINE = 'border-t border-[#F0F0F0]';
 /** Rows of Coming up before the rest folds away. */
 const FIRST_ROWS = 3;
@@ -110,7 +109,7 @@ function groupByDay(rows: UpcomingRow[]) {
   return out;
 }
 
-export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 0, onOpenBooking, onOpenRates }: {
+export function TodayPanel({ onGoToDay, onNavigate, propertyId = 0, onOpenBooking, onOpenRates }: {
   onGoToDay?: (propertyId: number, date: string) => void;
   /** The property picked at the top of Home. */
   propertyId?: number;
@@ -118,12 +117,9 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
   onOpenBooking?: (smoobuId: number) => void;
   /** Open the rates of one property. */
   onOpenRates?: (propertyId: number) => void;
-  /** How many things need somebody, for the tab badge. */
-  onNeedsChange?: (count: number | null) => void;
   /** Somewhere to send a row that is not about a particular day. */
   onNavigate?: (tab: string) => void;
 }) {
-  const [needs, setNeeds] = useState<Need[]>([]);
   const [supplies, setSupplies] = useState<Supply[]>([]);
   const [properties, setProperties] = useState<PropertyRow[]>([]);
   const [upcoming, setUpcoming] = useState<UpcomingRow[] | null>(null);
@@ -141,10 +137,9 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
   const load = useCallback(async () => {
     try {
       const data = await apiGet<{
-        needs: Need[];properties: PropertyRow[];upcoming: UpcomingRow[];money: Money | null;
+        properties: PropertyRow[];upcoming: UpcomingRow[];money: Money | null;
         supplies: Supply[];summary: {risks: Risk[];} | null;house?: House;
       }>(`/api/dashboard/today${only}`);
-      setNeeds(data.needs || []);
       setSupplies(data.supplies || []);
       setProperties(data.properties || []);
       setUpcoming(data.upcoming || []);
@@ -170,15 +165,6 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
   }, [only]);
 
   useEffect(() => { setShowAll(false); load(); loadWaiting(); }, [load, loadWaiting]);
-
-  // The badge: guests waiting, cleans in the next two days with nobody on
-  // them, and balances past their date. Only from the whole picture, since
-  // the badge itself is not filtered by property.
-  useEffect(() => {
-    if (!onNeedsChange || propertyId) return;
-    onNeedsChange(failed ? null :
-    waiting.length + needs.filter((n) => n.key.startsWith('unstaffed:')).length + balances.filter((b) => b.tone === 'red').length);
-  }, [needs, waiting, balances, failed, onNeedsChange, propertyId]);
 
   const settle = async (w: Waiting) => {
     setBusy(`waiting:${w.booking_id}`);
@@ -210,12 +196,13 @@ export function TodayPanel({ onGoToDay, onNeedsChange, onNavigate, propertyId = 
   !rows.some((o) => o.kind === 'out' && !o.cleaner && o.property_id === b.property_id && o.date <= b.date);
 
   const jobs = [
-  ...(house && house.cleans > 0 ? [{
+  // Always here: this is the way to both pages.
+  ...(house ? [{
     key: 'cleans', Icon: Brush, title: 'Cleaners', nav: 'cleaners',
-    text: `${plural(house.cleans, 'clean')} until ${house.cleans_until ? day(house.cleans_until).toLocaleDateString('en-ZA', { weekday: 'long' }) : 'next week'}` }] : []),
-  ...(house && house.faults.length > 0 ? [{
+    text: house.cleans === 0 ? 'No cleans coming up' : `${plural(house.cleans, 'clean')} until ${house.cleans_until ? day(house.cleans_until).toLocaleDateString('en-ZA', { weekday: 'long' }) : 'next week'}` }] : []),
+  ...(house ? [{
     key: 'faults', Icon: Wrench, title: 'To do', nav: 'todo',
-    text: `${house.faults.length} open: ${house.faults[0].title}, ${house.faults[0].property}${house.faults.length > 1 ? ` and ${house.faults.length - 1} more` : ''}` }] : []),
+    text: house.faults.length === 0 ? 'Nothing to fix' : `${house.faults.length} open: ${house.faults[0].title}, ${house.faults[0].property}${house.faults.length > 1 ? ` and ${house.faults.length - 1} more` : ''}` }] : []),
   ...balances.map((b) => ({ key: b.key, Icon: Wallet, title: 'Balance to collect', nav: b.nav || 'direct', text: b.text }))];
 
   const open30 = money ? Math.max(0, money.open_nights_30 - (money.blocked_nights_30 || 0)) : 0;

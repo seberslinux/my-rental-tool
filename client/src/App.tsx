@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { CalendarPage, View as CalendarView } from './components/CalendarPage';
-import { TabBar } from './components/TabBar';
+import { PARENT, SECTIONS, TabBar } from './components/TabBar';
 import { TopNav } from './components/TopNav';
 import { BookingDetailSheet } from './components/BookingDetailSheet';
 import { AppHeader } from './components/AppHeader';
 import { DashboardPage } from './components/DashboardPage';
-import { MorePage } from './components/MorePage';
+import { BusinessPage } from './components/BusinessPage';
+import { SettingsPage } from './components/SettingsPage';
 import { AnalyticsPage } from './components/AnalyticsPage';
 import { LoginPage } from './components/LoginPage';
 import { InvitePage } from './components/InvitePage';
@@ -51,7 +52,10 @@ const TAB_PATHS: Record<string, string> = {
   rates: '/rates',
   peers: '/peers',
   direct: '/direct',
-  more: '/more',
+  business: '/business',
+  money: '/money',
+  website: '/website',
+  settings: '/settings',
 };
 
 /**
@@ -62,6 +66,8 @@ const TAB_PATHS: Record<string, string> = {
  * is what opening the app is.
  */
 const tabForPath = (pathname: string) => {
+  // "More" became Settings and Business.
+  if (pathname === '/more') return 'settings';
   const hit = Object.keys(TAB_PATHS).find((tab) => TAB_PATHS[tab] === pathname);
   return hit || 'home';
 };
@@ -106,7 +112,7 @@ import { resyncPush } from './data/push';
 
 // Tabs that scope their content to a single property. The Calendar has its
 // own property picker in CalendarHeader; More has nothing to scope.
-const SHOWS_PROPERTY_FILTER = new Set(['home', 'calendar', 'analytics', 'messages', 'peers']);
+const SHOWS_PROPERTY_FILTER = new Set(['home', 'calendar', 'analytics', 'messages', 'peers', 'business', 'money', 'todo']);
 
 /**
  * The window the cleaning picture is loaded over.
@@ -141,11 +147,10 @@ export function App() {
     setUnauthorizedHandler(() => {
       setIsLoggedIn(false);
       setDataLoaded(false);
-      setNeedsCount(0);
     });
     return () => setUnauthorizedHandler(null);
   }, []);
-  const [needsCount, setNeedsCount] = useState<number | null>(0);
+  const [resultsTab, setResultsTab] = useState('overview');
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [syncFailed, setSyncFailed] = useState(false);
   // /invite/<token> — read once at mount, before anything else decides
@@ -298,10 +303,6 @@ export function App() {
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => { if (alive && d) setMessagesUnread(d.unread || 0); })
         .catch(() => {});
-      fetch('/api/dashboard/today', { credentials: 'same-origin' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => { if (alive && d && Array.isArray(d.needs)) setNeedsCount(d.needs.length); })
-        .catch(() => {});
     };
     read();
     const t = setInterval(read, 60000);
@@ -395,7 +396,7 @@ export function App() {
       case 'calendar':
         return 'Calendar';
       case 'home':
-        return 'My Rentals';
+        return 'Home';
       case 'cleaners':
         return 'Cleaners';
       case 'analytics':
@@ -409,9 +410,9 @@ export function App() {
       case 'todo':
         return 'To do';
       case 'rates':
-        return 'Rates';
+        return 'Pricing';
       case 'peers':
-        return 'Competitors';
+        return 'Pricing';
       case 'direct':
         return 'Direct bookings';
       case 'money':
@@ -420,19 +421,15 @@ export function App() {
         return 'Website';
       case 'messages':
         return 'Messages';
-      case 'more':
-        return 'More';
+      case 'business':
+        return 'Business';
+      case 'settings':
+        return 'Settings';
       default:
         return '';
     }
   };
 
-  // Count of dashboard items needing attention (re-read each render; dashboardVersion drives re-renders)
-  // What the home screen actually lists, reported up by the panel that
-  // renders it. This was `needsAttention.length` — a separate
-  // client-side list that TodayPanel replaced but nothing unwired, so
-  // the tab badge, the page and the bell each gave a different answer.
-  const attentionCount = needsCount === null ? 0 : needsCount;
   /**
    * When the last full sync finished, held in state.
    *
@@ -443,10 +440,35 @@ export function App() {
    * Pressing Sync appeared to do nothing at all.
    */
   const syncedLabel = syncing ?
-  'Syncing…' :
+  'Updating…' :
   syncFailed ?
-  'Sync failed — tap to retry' :
-  syncedAt ? `Synced ${relativeTime(syncedAt)}` : 'Not synced yet';
+  'The last update failed. Tap to try again.' :
+  syncedAt ? `Updated ${relativeTime(syncedAt)}` : 'Not updated yet';
+
+  // A failed update has to be told apart from one that worked: Settings
+  // says so, and the button to it carries a dot.
+  const syncNow = async () => {
+    setSyncFailed(false);
+    const res = await fetch('/api/sync/bookings', { method: 'POST', credentials: 'same-origin' }).catch(() => null);
+    if (!res || !res.ok) return setSyncFailed(true);
+    await loadData();
+  };
+  const headerButtons = {
+    hasNotifications: unread > 0,
+    onOpenNotifications: () => setShowNotifications(true),
+    onOpenSettings: () => setActiveTab('settings'),
+    syncFailed,
+  };
+  const propertyChoice = SHOWS_PROPERTY_FILTER.has(activeTab) ? {
+    properties: properties.map((p) => ({ id: p.id, name: p.name })),
+    selected: globalPropertyFilter,
+    onChange: (id: number) => { setGlobalPropertyFilter(id); setPropertyFilter(id); },
+  } : undefined;
+  const parent = PARENT[activeTab];
+  const back = parent ? {
+    label: parent === 'settings' ? 'Settings' : SECTIONS.find((s) => s.id === parent)?.label || 'Back',
+    onClick: () => setActiveTab(parent),
+  } : undefined;
 
   /**
    * Show a spinner while checking auth or loading data.
@@ -510,42 +532,18 @@ export function App() {
   return (
     <div className="flex flex-col h-screen overflow-hidden bg-[#F7F7F7] font-sans text-[#222222] antialiased">
       <TopNav
+        {...headerButtons}
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        hasNotifications={unread > 0}
-        onOpenNotifications={() => setShowNotifications(true)}
-        syncedLabel={syncedLabel}
-        propertyFilter={SHOWS_PROPERTY_FILTER.has(activeTab) ? {
-          properties: properties.map((p) => ({ id: p.id, name: p.name })),
-          selected: globalPropertyFilter,
-          onChange: (id) => { setGlobalPropertyFilter(id); setPropertyFilter(id); },
-        } : undefined}
-        onRefresh={async () => {
-          // The result was thrown away, so a sync that failed — no API
-          // key, Smoobu down — was indistinguishable from one that
-          // worked: same unchanged label either way.
-          setSyncFailed(false);
-          const res = await fetch('/api/sync/bookings', { method: 'POST', credentials: 'same-origin' });
-          if (!res.ok) return setSyncFailed(true);
-          await loadData();
-        }} />
+        messagesBadge={messagesUnread}
+        back={back}
+        propertyFilter={propertyChoice} />
       <AppHeader
+        {...headerButtons}
         title={getPageTitle()}
-        propertyFilter={SHOWS_PROPERTY_FILTER.has(activeTab) ? {
-          properties: properties.map((p) => ({ id: p.id, name: p.name })),
-          selected: globalPropertyFilter,
-          onChange: (id) => { setGlobalPropertyFilter(id); setPropertyFilter(id); },
-        } : undefined}
-        onRefresh={async () => {
-          setSyncFailed(false);
-          const res = await fetch('/api/sync/bookings', { method: 'POST', credentials: 'same-origin' });
-          if (!res.ok) return setSyncFailed(true);
-          await loadData();
-        }}
-        hasNotifications={unread > 0}
-        onOpenNotifications={() => setShowNotifications(true)}
-        compact={activeTab === 'calendar'}
-        syncedLabel={syncedLabel}>
+        back={back}
+        // The calendar needs the height, and has this behind its own button.
+        propertyFilter={activeTab === 'calendar' ? undefined : propertyChoice}>
         {activeTab === 'calendar' && calendarView === 'bookings' && <BookingsFilter view={bookingsView} onChange={setBookingsView} />}
       </AppHeader>
 
@@ -555,7 +553,6 @@ export function App() {
         <DashboardPage
           key={dashboardVersion}
           onNavigate={setActiveTab}
-          onNeedsChange={setNeedsCount}
           propertyId={globalPropertyFilter}
           onOpenRates={(id) => { setRatesProperty(id); setActiveTab('rates'); }}
           onOpenBooking={(smoobuId) => {
@@ -603,13 +600,35 @@ export function App() {
         }
 
         {activeTab === 'cleaners' && <CleanersPage />}
-        {activeTab === 'analytics' && <AnalyticsPage propertyId={globalPropertyFilter} />}
+        {activeTab === 'business' &&
+        <BusinessPage
+          propertyId={globalPropertyFilter}
+          houses={properties}
+          isAdmin={userRole === 'admin'}
+          onNavigate={(tab) => { setResultsTab('overview'); setActiveTab(tab); }}
+          onOpenReviews={() => { setResultsTab('reviews'); setActiveTab('analytics'); }} />
+        }
+        {activeTab === 'analytics' && <AnalyticsPage propertyId={globalPropertyFilter} initialTab={resultsTab} />}
         {activeTab === 'properties' &&
         <PropertiesPage
           onOpenRates={(id) => { setRatesProperty(id); setActiveTab('rates'); }} />
         }
         {activeTab === 'users' && <UsersPage />}
         {activeTab === 'todo' && <TodoPage propertyId={globalPropertyFilter} />}
+        {(activeTab === 'rates' || activeTab === 'peers') &&
+        <div className="flex gap-2 px-4 pt-4" role="tablist" aria-label="Pricing">
+            {[['rates', 'Pricing'], ['peers', 'Competitors']].map(([id, label]) =>
+          <button
+            key={id}
+            role="tab"
+            aria-selected={activeTab === id}
+            onClick={() => setActiveTab(id)}
+            className={`h-11 px-3.5 rounded-full border text-[13px] font-semibold ${activeTab === id ? 'bg-[#222222] border-[#222222] text-white' : 'bg-white border-[#D5D5D5] text-[#222222]'}`}>
+                {label}
+              </button>
+          )}
+          </div>
+        }
         {activeTab === 'rates' && <RatesPage initialPropertyId={ratesProperty} />}
         {activeTab === 'money' && <MoneyPage propertyId={globalPropertyFilter} isAdmin={userRole === 'admin'} />}
         {activeTab === 'website' && <WebsitePage />}
@@ -622,15 +641,17 @@ export function App() {
           propertyId={globalPropertyFilter} />
         }
         {activeTab === 'smoobu' && <SmoobuConnectionPage isAdmin={userRole === 'admin'} />}
-        {activeTab === 'more' && <MorePage onNavigate={(tab) => {
-          // Bookings live in the calendar: one list, wherever you open it.
-          if (tab === 'bookings') { setCalendarView('bookings'); return setActiveTab('calendar'); }
-          setActiveTab(tab);
-        }} isAdmin={userRole === 'admin'} onLogout={() => { setIsLoggedIn(false); setDataLoaded(false); }} />}
+        {activeTab === 'settings' &&
+        <SettingsPage
+          onNavigate={setActiveTab}
+          syncedLabel={syncedLabel}
+          onSync={syncNow}
+          onLogout={() => { setIsLoggedIn(false); setDataLoaded(false); }} />
+        }
         </div>
       </main>
 
-      <TabBar activeTab={activeTab} onTabChange={setActiveTab} homeBadge={attentionCount} messagesBadge={messagesUnread} />
+      <TabBar activeTab={activeTab} onTabChange={setActiveTab} messagesBadge={messagesUnread} />
       <AddToHomeScreen />
 
       {activeTab === 'calendar' && pickedDay &&

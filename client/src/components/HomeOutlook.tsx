@@ -105,7 +105,7 @@ export function HomeOutlook({ propertyId = 0, onNavigate, onOpenRates }: {
             <p className="mt-2 flex items-center gap-1.5 text-[12px] text-[#717171]"><Sparkles className="w-3 h-3" /> Claude, today</p>
             }
           </div>
-          <button onClick={() => onNavigate && onNavigate('analytics')}
+          <button onClick={() => onNavigate && onNavigate('business')}
           className="w-full text-left px-4 py-3 border-t border-[#F0F0F0] flex items-center gap-3">
             <span className="flex-1 min-w-0">
               <span className="block text-[15px] font-medium text-[#222222]">See the numbers</span>
