@@ -1,2023 +1,440 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  LineChart,
-  Line,
-  BarChart,
-  Bar,
-  ComposedChart,
-  PieChart,
-  Pie,
-  Cell,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Legend } from
-'recharts';
-import {
-  overviewKPIs,
-  revenueData,
-  propertyPerformance,
-  revenueByProperty,
-  channelMixData,
-  occupancyTrendData,
-  rateTrendData,
-  guestCountries,
-  guestLanguages,
-  dowStats,
-  checkoutDowStats,
-  hourDistribution,
-  occupancyHeatmap,
-  topRevenuePeriods,
-  recentReviews,
-  netRevenue,
-  commissionPercentage,
-  loadAnalyticsData } from
-'../data/analytics';
-import { properties } from '../data/properties';
-const TABS = [
-{
-  id: 'overview',
-  label: 'Overview'
-},
-{
-  id: 'revenue',
-  label: 'Revenue'
-},
-{
-  id: 'occupancy',
-  label: 'Occupancy & Rates'
-},
-{
-  id: 'guests',
-  label: 'Guests'
-},
-{
-  id: 'channels',
-  label: 'Channels'
-},
-{
-  id: 'patterns',
-  label: 'Patterns'
-},
-{
-  id: 'seasonality',
-  label: 'Seasonality'
-},
-{
-  id: 'market',
-  label: 'Market'
-},
-{
-  id: 'reviews',
-  label: 'Reviews'
-},
-{
-  id: 'insights',
-  label: 'Insights'
-}];
+import React, { useCallback, useEffect, useState } from 'react';
+import { AnalyticsData, Highlight, Period, csvUrl, loadAnalytics, monthsIn, yearBefore } from '../data/analytics';
+import { shortHouse } from '../data/properties';
+import { Unauthorized } from '../data/session';
+import { Group } from './MenuList';
+import { BTN, Chips, NOTE, PAGE, Row, Stats, Table, cash, count, monthOf } from './PricingParts';
 
-const PERIODS = ['30D', '90D', '6M', '1Y', 'YTD', 'Custom'];
+/**
+ * Analytics: what the year brought in, and who brought it.
+ *
+ * Two ways of counting meet here. The totals at the top spread a stay over
+ * its nights, as Home and Business do. The months go by arrival, so a
+ * booking is found in one month and not in pieces; the note under the
+ * chart says so when long stays make that visible.
+ */
 
-export function AnalyticsPage({ propertyId, initialTab = 'overview' }: { propertyId: number; initialTab?: string }) {
-  const [activeTab, setActiveTab] = useState(initialTab);
-  const [activePeriod, setActivePeriod] = useState('1Y');
-  const [revenueMode, setRevenueMode] = useState<'gross' | 'net'>('gross');
-  const [version, setVersion] = useState(0);
+type Tab = 'overview' | 'income' | 'occupancy' | 'guests';
+interface Props { d: AnalyticsData; period: Period; houses: { id: number; name: string }[]; propertyId: number }
 
-  const refreshData = useCallback(async () => {
-    await loadAnalyticsData(propertyId > 0 ? String(propertyId) : 'all', activePeriod);
-    setVersion((v) => v + 1);
-  }, [propertyId, activePeriod]);
+const BLUE = '#3A6EA5';
+const LIGHT = '#8DB2D6';
+const GREY = '#5A5A5A';
+const DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const WEEK = [1, 2, 3, 4, 5, 6, 0];
+const share = (a: number, b: number) => (b > 0 ? Math.round((100 * a) / b) : 0);
+const one = (n: number) => String(Math.round(n * 10) / 10);
+const channelName = (c: string) => (c === 'VRBO' ? 'Vrbo' : c);
+const thisMonth = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`; };
+const listed = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+/** "May", "May to July". */
+const runOf = (from: string, to: string) => (from === to ? monthOf(from) : `${monthOf(from)} to ${monthOf(to)}`);
+const signed = (now: number, before: number) => {
+  if (!(before > 0)) return '–';
+  const n = Math.round((100 * (now - before)) / before);
+  return n > 0 ? `+${n}%` : n < 0 ? `−${-n}%` : '0%';
+};
+/** Nights taken of all the nights there were, over every house. */
+const fullOf = ({ d, period }: Props) => {
+  const months = monthsIn(period);
+  const days = months.reduce((s, k) => s + new Date(Number(k.slice(0, 4)), Number(k.slice(5)), 0).getDate(), 0) * d.summary.properties_count;
+  return { days, pct: share(d.summary.total_nights, days) };
+};
 
-  useEffect(() => {
-    refreshData();
-  }, [refreshData]);
+/** Months a stay of four weeks or more fills but is not counted in. */
+function longStayNote(d: AnalyticsData, period: Period): string {
+  const shown = new Set(monthsIn(period));
+  const start = new Map<string, Set<string>>();
+  for (const s of d.long_stays) {
+    const at = s.check_in.slice(0, 7);
+    const last = new Date(Date.parse(`${s.check_out}T00:00:00Z`) - 864e5).toISOString().slice(0, 7);
+    if (!shown.has(at)) continue;
+    for (const k of shown) if (k > at && k <= last) start.set(at, (start.get(at) || new Set()).add(k));
+  }
+  const said = [...start].map(([at, ks]) => { const k = [...ks].sort(); return `Long stays that fill ${runOf(k[0], k[k.length - 1])} show in ${monthOf(at)}.`; });
+  return ['A stay counts in the month it starts.', ...said].join(' ');
+}
 
+export function AnalyticsPage({ propertyId, period, houses }: { propertyId: number; period: Period; houses: { id: number; name: string }[] }) {
+  const [tab, setTab] = useState<Tab>('overview');
+  const [data, setData] = useState<{ d: AnalyticsData; period: Period; propertyId: number } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(async (live: () => boolean = () => true) => {
+    setFailed(false);
+    try {
+      const d = await loadAnalytics(propertyId, period);
+      if (live()) setData({ d, period, propertyId });
+    } catch (e) {
+      if (live() && !(e instanceof Unauthorized)) setFailed(true);
+    }
+  }, [propertyId, period]);
+  useEffect(() => { let live = true; load(() => live); return () => { live = false; }; }, [load]);
+
+  // The old figures stay up, greyed, until the new ones are in: never
+  // last year's numbers under this year's name.
+  const stale = !!data && (data.period !== period || data.propertyId !== propertyId);
+  const props = data && { ...data, houses };
   return (
-    <div className="p-4 bg-[#F7F7F7] min-h-full pb-8">
-      {/* Period filter. Property selection lives in the top nav (App.tsx)
-          so it stays consistent across Home and Analytics. */}
-      <div className="flex items-center gap-3 mb-3 -mx-4 px-4 overflow-x-auto no-scrollbar">
-        {/* Period Selector */}
-        <div className="flex overflow-x-auto no-scrollbar bg-[#F0F0F0] rounded-[8px] p-[3px] flex-shrink-0">
-          {PERIODS.map((period) =>
-          <button
-            key={period}
-            onClick={() => setActivePeriod(period)}
-            className={`px-3 py-1.5 rounded-[6px] text-[12px] font-medium whitespace-nowrap transition-all ${activePeriod === period ? 'bg-white text-[#222222] shadow-[0_1px_3px_rgba(0,0,0,0.08)]' : 'text-[#717171]'}`}>
-            
-              {period}
-            </button>
-          )}
+    <div className={PAGE}>
+      <Chips label="Part of Analytics" className="-mt-1.5 mb-[22px] !gap-1.5 [&>button]:px-3" value={tab} onChange={setTab}
+      options={[['overview', 'Overview'], ['income', 'Income'], ['occupancy', 'Occupancy'], ['guests', 'Guests']]} />
+      {failed ?
+      <div className="flex items-center gap-3">
+          <p className={`${NOTE} flex-1`}>Could not read the figures just now.</p>
+          <button type="button" onClick={() => load()} className={BTN}>Try again</button>
+        </div> :
+      !props ? <p role="status" className={NOTE}>Reading the figures…</p> :
+      <div className={stale ? 'opacity-40' : ''} aria-busy={stale}>
+          {props.d.summary.total_bookings === 0 ? <p className={NOTE}>No bookings in this time.</p> :
+        tab === 'overview' ? <Overview {...props} /> :
+        tab === 'income' ? <Income {...props} /> :
+        tab === 'occupancy' ? <Occupancy {...props} /> :
+        <Guests {...props} />}
         </div>
-      </div>
+      }
+    </div>);
 
-      {/* Scrollable Tabs */}
-      <div className="flex overflow-x-auto no-scrollbar border-b border-[#EBEBEB] mb-4 -mx-4 px-4">
-        {TABS.map((tab) =>
-        <button
-          key={tab.id}
-          onClick={() => setActiveTab(tab.id)}
-          className={`whitespace-nowrap px-4 py-3 text-[13px] font-medium transition-colors border-b-2 ${activeTab === tab.id ? 'border-[#007AFF] text-[#007AFF] font-semibold' : 'border-transparent text-[#717171]'}`}>
-          
-            {tab.label}
-          </button>
+}
+
+function Overview(props: Props) {
+  const { d, period } = props;
+  const c = d.display_currency;
+  const s = d.summary;
+  const { days, pct } = fullOf(props);
+  const current = period.from <= thisMonth() && thisMonth() <= period.to;
+  const prior = d.prior_summary;
+  // A year still running is set against the same days last year.
+  // One that has not begun is still filling up, so it gets no verdict.
+  const pair = !prior || period.from > thisMonth() ? null : current ? prior.so_far && [prior.so_far.this_year, prior.so_far.last_year] : prior.net_revenue > 0 ? [s.net_revenue, prior.net_revenue] : null;
+  const diff = pair && Math.round((100 * (pair[0] - pair[1])) / pair[1]);
+  const than = !/^\d{4}$/.test(period.id) ? 'the same time a year earlier' : current ? 'last year so far' : 'the year before';
+  const when = period.id === String(new Date().getFullYear()) ? 'This year' : period.label[0].toUpperCase() + period.label.slice(1);
+  return (
+    <>
+      <Group title={when} note={s.price_unknown.bookings ? `${count(s.price_unknown.bookings, 'booking')} without a price in Smoobu ${s.price_unknown.bookings === 1 ? 'counts' : 'count'} as R0.` : undefined}>
+        <Stats items={[{ value: cash(s.total_revenue, c), label: 'from guests' }, { value: cash(s.net_revenue, c), label: 'you keep after fees' }]} />
+        <Stats items={[
+        { value: `${pct}%`, label: 'nights booked' }, { value: String(s.total_bookings), label: s.total_bookings === 1 ? 'booking' : 'bookings' },
+        { value: cash(days ? s.total_revenue / days : 0, c), label: 'per night available' }]} />
+        {pair && diff != null &&
+        <Row
+          title={diff === 0 ? `The same income as ${than}` : `${Math.abs(diff)}% ${diff > 0 ? 'more' : 'less'} income than ${than}`}
+          lines={[`${cash(pair[0], c)} against ${cash(pair[1], c)}, after fees`]} />
+        }
+      </Group>
+
+      <Group title="Month by month">
+        <div className="px-4 py-3.5">
+          <MonthChart {...props} />
+          <p className="mt-2 text-[12px] leading-[17px] text-[#666666]">{longStayNote(d, period)}</p>
+        </div>
+      </Group>
+
+      {d.highlights.length > 0 &&
+      <Group title="What stands out">
+          {d.highlights.map((h) => { const w = words(h, c); return <Row key={h.kind} title={w.title} lines={[w.text]} />; })}
+        </Group>
+      }
+
+      {current && d.predictions.length > 0 &&
+      <Group title="Expected next" right="From the same months before">
+          {d.predictions.slice(0, 3).map((p) => <Row key={p.month} title={monthOf(p.month)} lines={[`About ${count(p.predicted_nights, 'night')}`]} right={cash(p.predicted_revenue, c)} />)}
+        </Group>
+      }
+      <a href={csvUrl(props.propertyId)} download className={`${BTN} -mt-2`}>Download CSV</a>
+    </>);
+
+}
+
+function words(h: Highlight, c: string): { title: string; text: string } {
+  if (h.kind === 'month') {
+    const pct = h.change_pct;
+    return {
+      title: `${monthOf(h.month)} is ${pct === 0 ? 'about the same as' : `${Math.abs(pct)}% ${pct > 0 ? 'above' : 'below'}`} last year`,
+      text: `${cash(h.total, c)} against ${cash(h.last_year, c)}`,
+    };
+  }
+  if (h.kind === 'quiet') {
+    const vs = h.change_pct == null ? '' : h.change_pct === 0 ? ', the same as last year' : `, ${h.change_pct > 0 ? 'up' : 'down'} ${Math.abs(h.change_pct)}% on last year`;
+    return { title: `${runOf(h.from, h.to)} ${h.from === h.to ? 'was' : 'were'} weak`, text: `${cash(h.total, c)}${vs}, with ${h.occupancy}% of nights booked` };
+  }
+  return { title: `${h.days.map((x) => `${DAY[x]}s`).join(' and ')} are the busiest arrival days`, text: `${h.count} of ${h.of} arrivals` };
+}
+
+function MonthChart({ d, period }: Props) {
+  const months = monthsIn(period);
+  const now = new Map(d.revenue_timeline.map((m) => [m.month, m]));
+  const old = new Map((d.prior_summary?.revenue_timeline || []).map((m) => [m.month, m.total]));
+  const bars = months.map((k) => ({ k, paid: now.get(k)?.paid || 0, booked: now.get(k)?.booked || 0, last: old.get(yearBefore(k)) || 0 }));
+  const max = Math.max(1, ...bars.map((b) => Math.max(b.paid + b.booked, b.last)));
+  const H = 114;
+  const slot = 326 / bars.length;
+  const w = Math.min(34.8, slot * 0.64);
+  const x = (i: number) => slot * (i + 0.5);
+  const y = (n: number) => 120 - (n / max) * H;
+  const line = old.size > 0;
+  const c = d.display_currency;
+  return (
+    <div className="max-w-[420px]">
+      <svg role="img" aria-label="Income by month. The Income page has the same figures as a table." width="100%" viewBox="0 0 326 142" className="block">
+        <path d="M0 120.5H326" stroke="#D5D5D5" strokeWidth="1" />
+        {bars.map((b, i) =>
+        <g key={b.k}>
+            <title>{`${monthOf(b.k)}: ${cash(b.paid + b.booked, c)}${line ? `, last year ${cash(b.last, c)}` : ''}`}</title>
+            <rect x={slot * i} y="0" width={slot} height="142" fill="transparent" />
+            <rect x={x(i) - w / 2} y={y(b.paid)} width={w} height={120 - y(b.paid)} fill={BLUE} />
+            <rect x={x(i) - w / 2} y={y(b.paid + b.booked)} width={w} height={y(b.paid) - y(b.paid + b.booked)} fill={LIGHT} />
+            <text x={x(i)} y="136" textAnchor="middle" fontSize="11" fill="#5F5F5F">{monthOf(b.k)[0]}</text>
+          </g>
+        )}
+        {line &&
+        <g className="pointer-events-none">
+            <polyline points={bars.map((b, i) => `${x(i)},${y(b.last)}`).join(' ')} fill="none" stroke={GREY} strokeWidth="1.5" strokeDasharray="4 3" />
+            {bars.map((b, i) => <circle key={b.k} cx={x(i)} cy={y(b.last)} r="2.5" fill={GREY} />)}
+          </g>
+        }
+      </svg>
+      <div className="flex flex-wrap gap-x-3.5 gap-y-1.5 mt-2.5 text-[12px] text-[#5A5A5A]">
+        {[['Stayed or paid', BLUE, 'rounded-[2px]'], ['Booked', LIGHT, 'rounded-[2px]'], ...(line ? [['Last year', GREY, 'rounded-full']] : [])].map(([name, colour, shape]) =>
+        <span key={name} className="inline-flex items-center gap-1.5"><span className={`w-2.5 h-2.5 ${shape}`} style={{ background: colour }} />{name}</span>
         )}
       </div>
-
-      {/* Tab Content */}
-      <div className="space-y-4">
-        {/* OVERVIEW TAB */}
-        {activeTab === 'overview' &&
-        <>
-            {/* KPIs — responsive grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-              {overviewKPIs.map((kpi, idx) =>
-            <div
-              key={idx}
-              className="bg-white rounded-[12px] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-              
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.3px] text-[#B0B0B0] mb-1">
-                    {kpi.label}
-                  </div>
-                  <div className="text-[22px] font-bold tracking-[-0.3px] text-[#222222]">
-                    {kpi.value}
-                  </div>
-                  <div className="mt-1">
-                    {kpi.trend &&
-                <span
-                  className={`text-[12px] font-semibold ${kpi.isPositive ? 'text-[#00A699]' : 'text-[#D93900]'}`}>
-                  
-                        {kpi.trend}
-                      </span>
-                }
-                    <span className="text-[11px] text-[#B0B0B0] ml-1">
-                      {kpi.trendDetail}
-                    </span>
-                  </div>
-                </div>
-            )}
-            </div>
-
-            {/* Revenue Over Time + Revenue by Property */}
-            <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-              <div className="flex justify-between items-center mb-5">
-                <h3 className="text-[15px] font-semibold text-[#222222]">
-                  Revenue Over Time
-                </h3>
-                <div className="flex gap-4 text-[11px] text-[#717171]">
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-2 h-2 rounded-[2px] bg-[#007AFF]"></div>
-                    Paid
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-2 h-2 rounded-[2px] bg-[#E8913A]"></div>
-                    Booked
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-2 h-2 rounded-[2px] bg-[#00A699] opacity-50"></div>
-                    Forecast
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-2 h-2 rounded-full bg-[#CBD5E1]"></div>
-                    Last Year
-                  </div>
-                </div>
-              </div>
-              <div className="h-[220px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart
-                  data={revenueData}
-                  margin={{ top: 5, right: 5, left: -15, bottom: 0 }}
-                  barCategoryGap="20%">
-
-                    <CartesianGrid
-                    strokeDasharray="3 3"
-                    vertical={false}
-                    stroke="#F0F0F0" />
-
-                    <XAxis
-                    dataKey="month"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fontSize: 11, fill: '#B0B0B0' }}
-                    dy={10} />
-
-                    <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fontSize: 11, fill: '#B0B0B0' }}
-                    tickFormatter={(val) => val >= 1000000 ? `R ${val / 1000000}M` : `R ${val / 1000}k`} />
-
-                    <Tooltip
-                    contentStyle={{
-                      borderRadius: '8px',
-                      border: '1px solid #EBEBEB',
-                      boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
-                      fontSize: 13
-                    }}
-                    formatter={(value: number, name: string) => [
-                      `R ${value.toLocaleString()}`,
-                      name === 'paid' ? 'Paid' : name === 'booked' ? 'Booked' : name === 'forecast' ? 'Forecast' : 'Last Year'
-                    ]} />
-
-                    <Bar dataKey="paid" stackId="revenue" fill="#007AFF" radius={[0,0,0,0]} />
-                    <Bar dataKey="booked" stackId="revenue" fill="#E8913A" radius={[0,0,0,0]} />
-                    <Bar dataKey="forecast" stackId="revenue" fill="#00A699" fillOpacity={0.4} radius={[4,4,0,0]} />
-                    <Line type="monotone" dataKey="previous" stroke="#CBD5E1" strokeWidth={2} strokeDasharray="6 4" dot={false} />
-
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Revenue by Property */}
-            <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-              <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                Revenue by Property
-              </h3>
-              <div className="space-y-4">
-                {revenueByProperty.map((prop, idx) =>
-              <div key={idx}>
-                    <div className="flex justify-between items-center mb-1.5">
-                      <span className="text-[13px] font-medium text-[#222222]">
-                        {prop.name}
-                      </span>
-                      <span className="text-[13px] font-semibold text-[#222222]">
-                        R {prop.revenue.toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="h-[6px] bg-[#F0F0F0] rounded-full overflow-hidden">
-                      <div
-                    className="h-full bg-[#007AFF] rounded-full transition-all"
-                    style={{
-                      width: `${prop.percentage}%`
-                    }}>
-                  </div>
-                    </div>
-                  </div>
-              )}
-              </div>
-            </div>
-
-            {/* Top Performing Listings */}
-            <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB] overflow-hidden">
-              <div className="p-5 border-b border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222]">
-                  Top Performing Listings
-                </h3>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-[12px]">
-                  <thead className="bg-[#F7F7F7] text-[#717171]">
-                    <tr>
-                      <th className="p-3 pl-5 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                        Property
-                      </th>
-                      <th className="p-3 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                        Revenue
-                      </th>
-                      <th className="p-3 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                        Occupancy
-                      </th>
-                      <th className="p-3 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                        Avg Rate
-                      </th>
-                      <th className="p-3 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                        Avg Stay
-                      </th>
-                      <th className="p-3 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                        Bookings
-                      </th>
-                      <th className="p-3 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                        Rating
-                      </th>
-                      <th className="p-3 pr-5 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                        Top Platform
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F0F0F0]">
-                    {propertyPerformance.map((prop, idx) =>
-                  <tr key={idx}>
-                        <td className="p-3 pl-5 font-medium text-[13px] text-[#222222] whitespace-nowrap">
-                          {prop.name}
-                        </td>
-                        <td className="p-3 text-[13px] text-[#222222]">
-                          {prop.revenue}
-                        </td>
-                        <td className="p-3">
-                          <span
-                        className={`text-[13px] font-semibold ${prop.occupancy >= 60 ? 'text-[#00A699]' : 'text-[#D93900]'}`}>
-                        
-                            {prop.occupancy}%
-                          </span>
-                        </td>
-                        <td className="p-3 text-[13px] text-[#222222]">
-                          {prop.adr}
-                        </td>
-                        <td className="p-3 text-[13px] text-[#717171]">
-                          {prop.avgStay}
-                        </td>
-                        <td className="p-3 text-[13px] text-[#222222]">
-                          {prop.bookings}
-                        </td>
-                        <td className="p-3 text-[13px] text-[#717171]">
-                          {prop.rating}
-                        </td>
-                        <td className="p-3 pr-5">
-                          <span
-                        className={`text-[11px] font-semibold px-2 py-[3px] rounded-full ${prop.topPlatform === 'Airbnb' ? 'bg-[#FF385C14] text-[#E31C5F]' : prop.topPlatform === 'Booking.com' ? 'bg-[#003B9510] text-[#003B95]' : 'bg-[#F0F0F0] text-[#717171]'}`}>
-                        
-                            {prop.topPlatform}
-                          </span>
-                        </td>
-                      </tr>
-                  )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </>
-        }
-
-        {/* REVENUE TAB */}
-        {activeTab === 'revenue' &&
-        <>
-            {/* Revenue KPIs */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {(() => {
-                const totalRev = revenueData.reduce((s, m) => s + (m.paid + m.booked), 0);
-                const totalBookings = propertyPerformance.reduce((s, p) => s + p.bookings, 0);
-                const avgBookingVal = totalBookings > 0 ? Math.round(totalRev / totalBookings) : 0;
-                return [
-                  { label: 'Gross Revenue', value: totalRev > 0 ? `R ${totalRev.toLocaleString()}` : '--', trend: '', isPositive: true },
-                  { label: 'Avg Booking Value', value: avgBookingVal > 0 ? `R ${avgBookingVal.toLocaleString()}` : '--', trend: '', isPositive: true },
-                  { label: 'Net Revenue', value: netRevenue > 0 ? `R ${netRevenue.toLocaleString()}` : '--', trend: '', isPositive: true },
-                  { label: 'Deductions %', value: commissionPercentage > 0 ? `${commissionPercentage}%` : '--', trend: '', isPositive: false },
-                ];
-              })().
-            map((kpi, idx) =>
-            <div
-              key={idx}
-              className="bg-white rounded-[12px] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.3px] text-[#B0B0B0] mb-1">
-                    {kpi.label}
-                  </div>
-                  <div className="text-[20px] font-bold tracking-[-0.3px] text-[#222222]">
-                    {kpi.value}
-                  </div>
-                  {kpi.trend && <span
-                className={`text-[12px] font-semibold ${kpi.isPositive ? 'text-[#00A699]' : 'text-[#D93900]'}`}>
-
-                    {kpi.trend}
-                  </span>}
-                  <span className="text-[11px] text-[#B0B0B0] ml-1">
-                    selected period
-                  </span>
-                </div>
-            )}
-            </div>
-
-            {/* Monthly Revenue Bar Chart */}
-            <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-              <div className="flex justify-between items-center mb-5">
-                <h3 className="text-[15px] font-semibold text-[#222222]">
-                  Monthly Revenue Trend
-                </h3>
-                <div className="flex items-center gap-4">
-                  <div className="flex items-center bg-[#F7F7F7] rounded-[8px] p-0.5 text-[11px] font-semibold">
-                    <button
-                      onClick={() => setRevenueMode('gross')}
-                      className={`px-3 py-1 rounded-[6px] transition-all ${revenueMode === 'gross' ? 'bg-white text-[#222222] shadow-sm' : 'text-[#717171]'}`}>
-                      Gross
-                    </button>
-                    <button
-                      onClick={() => setRevenueMode('net')}
-                      className={`px-3 py-1 rounded-[6px] transition-all ${revenueMode === 'net' ? 'bg-white text-[#222222] shadow-sm' : 'text-[#717171]'}`}>
-                      Net
-                    </button>
-                  </div>
-                  <div className="flex gap-4 text-[11px] text-[#717171]">
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-2 h-2 rounded-[2px] bg-[#007AFF]"></div>
-                      This Year
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-2 h-2 rounded-[2px] bg-[#E2E8F0]"></div>
-                      Last Year
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div className="h-[240px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                  data={revenueData
-                    .filter((m) => !m.isForecastOnly && (m.paid + m.booked) > 0)
-                    .map((m) => {
-                      const gross = m.paid + m.booked;
-                      return {
-                        month: m.month,
-                        thisYear: revenueMode === 'net' ? gross - m.deductions : gross,
-                        lastYear: m.previous,
-                      };
-                    })}
-                  margin={{ top: 5, right: 5, left: -15, bottom: 0 }}>
-
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F0F0F0" />
-                    <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#B0B0B0' }} dy={10} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#B0B0B0' }} tickFormatter={(val) => val >= 1000000 ? `R${val / 1000000}M` : `R${val / 1000}k`} />
-
-                    <Tooltip
-                    cursor={{ fill: '#F7F7F7' }}
-                    content={({ active, payload, label }) => {
-                      if (!active || !payload?.length) return null;
-                      const thisYear = payload.find((p: any) => p.dataKey === 'thisYear')?.value as number | undefined;
-                      const lastYear = payload.find((p: any) => p.dataKey === 'lastYear')?.value as number | undefined;
-                      const yoyChange = lastYear && thisYear && lastYear > 0
-                        ? ((thisYear - lastYear) / lastYear * 100)
-                        : null;
-                      return (
-                        <div className="bg-white rounded-[8px] border border-[#EBEBEB] shadow-[0_4px_12px_rgba(0,0,0,0.08)] p-3 text-[12px]">
-                            <div className="font-semibold text-[#222222] mb-1.5">{label}</div>
-                            <div className="flex items-center gap-2 mb-1">
-                              <div className="w-2 h-2 rounded-[2px] bg-[#007AFF]"></div>
-                              <span className="text-[#717171]">{revenueMode === 'net' ? 'Net' : 'Gross'} This Year:</span>
-                              <span className="font-semibold text-[#222222]">R {thisYear?.toLocaleString()}</span>
-                            </div>
-                            <div className="flex items-center gap-2 mb-1">
-                              <div className="w-2 h-2 rounded-[2px] bg-[#E2E8F0]"></div>
-                              <span className="text-[#717171]">Last Year:</span>
-                              <span className="font-semibold text-[#222222]">R {lastYear?.toLocaleString()}</span>
-                            </div>
-                            {yoyChange !== null &&
-                          <div className="mt-1.5 pt-1.5 border-t border-[#F0F0F0] flex items-center gap-1">
-                                <span className="text-[#717171]">YoY:</span>
-                                <span className={`font-semibold ${yoyChange >= 0 ? 'text-[#00A699]' : 'text-[#D93900]'}`}>
-                                  {yoyChange >= 0 ? '↑' : '↓'} {Math.abs(yoyChange).toFixed(1)}%
-                                </span>
-                              </div>
-                          }
-                          </div>);
-                    }} />
-
-                    <Bar dataKey="lastYear" fill="#E2E8F0" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="thisYear" fill={revenueMode === 'net' ? '#00A699' : '#007AFF'} radius={[4, 4, 0, 0]} />
-
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Revenue Breakdown Donut + Revenue by Channel */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Revenue Breakdown */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Revenue Breakdown
-                </h3>
-                <div className="flex items-center">
-                  <div className="h-[160px] w-[160px] shrink-0">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                        data={channelMixData}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={45}
-                        outerRadius={70}
-                        paddingAngle={2}
-                        dataKey="value"
-                        stroke="none">
-                        
-                          {channelMixData.map((entry, index) =>
-                        <Cell
-                          key={`rev-cell-${index}`}
-                          fill={entry.color} />
-
-                        )}
-                        </Pie>
-                        <Tooltip
-                        contentStyle={{
-                          borderRadius: '8px',
-                          border: '1px solid #EBEBEB',
-                          boxShadow: '0 4px 12px rgba(0,0,0,0.08)'
-                        }}
-                        formatter={(value: number) => [`${value}%`, 'Share']} />
-                      
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </div>
-                  <div className="flex-1 pl-4 space-y-3">
-                    {channelMixData.map((item, idx) =>
-                  <div
-                    key={idx}
-                    className="flex items-center justify-between">
-
-                        <div className="flex items-center gap-2">
-                          <div
-                        className="w-2.5 h-2.5 rounded-sm"
-                        style={{
-                          backgroundColor: item.color
-                        }}>
-                      </div>
-                          <span className="text-[13px] text-[#717171]">
-                            {item.name}
-                          </span>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-[13px] font-semibold text-[#222222]">
-                            {item.value}%
-                          </span>
-                        </div>
-                      </div>
-                  )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Revenue by Property */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Revenue by Property
-                </h3>
-                <div className="space-y-4">
-                  {revenueByProperty.map((prop, idx) =>
-                <div key={idx}>
-                      <div className="flex justify-between items-center mb-1.5">
-                        <span className="text-[13px] font-medium text-[#222222]">
-                          {prop.name}
-                        </span>
-                        <span className="text-[13px] font-semibold text-[#222222]">
-                          R {prop.revenue.toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="h-[6px] bg-[#F0F0F0] rounded-full overflow-hidden">
-                        <div
-                      className="h-full bg-[#007AFF] rounded-full"
-                      style={{
-                        width: `${prop.percentage}%`
-                      }}>
-                    </div>
-                      </div>
-                    </div>
-                )}
-                </div>
-              </div>
-            </div>
-
-            {/* Revenue Forecast + Top Revenue Periods */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Revenue Forecast */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <div className="flex justify-between items-start mb-1">
-                  <div>
-                    <h3 className="text-[15px] font-semibold text-[#222222]">
-                      Revenue Forecast
-                    </h3>
-                    <p className="text-[12px] text-[#B0B0B0] mt-0.5">
-                      Actual vs projected revenue
-                    </p>
-                  </div>
-                  <div className="flex gap-4 text-[11px] text-[#717171]">
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-2 h-2 rounded-[2px] bg-[#007AFF]"></div>
-                      Paid
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-2 h-2 rounded-[2px] bg-[#E8913A]"></div>
-                      Booked
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-2 h-2 rounded-[2px] bg-[#00A699] opacity-50"></div>
-                      Forecast
-                    </div>
-                  </div>
-                </div>
-                <div className="h-[220px] w-full mt-3">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                    data={revenueData.slice(-8)}
-                    margin={{ top: 5, right: 5, left: -15, bottom: 0 }}
-                    barCategoryGap="20%">
-
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F0F0F0" />
-                      <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#B0B0B0' }} dy={10} />
-                      <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#B0B0B0' }} tickFormatter={(val) => val >= 1000000 ? `R ${val / 1000000}M` : `R ${val / 1000}k`} />
-                      <Tooltip
-                      contentStyle={{ borderRadius: '8px', border: '1px solid #EBEBEB', boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}
-                      formatter={(value: number, name: string) => [
-                        `R ${value.toLocaleString()}`,
-                        name === 'paid' ? 'Paid' : name === 'booked' ? 'Booked' : 'Forecast'
-                      ]} />
-
-                      <Bar dataKey="paid" stackId="revenue" fill="#007AFF" />
-                      <Bar dataKey="booked" stackId="revenue" fill="#E8913A" />
-                      <Bar dataKey="forecast" stackId="revenue" fill="#00A699" fillOpacity={0.4} radius={[4,4,0,0]} />
-
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              {/* Top Revenue Periods */}
-              <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB] overflow-hidden">
-                <div className="p-5 pb-3">
-                  <h3 className="text-[15px] font-semibold text-[#222222]">
-                    Top Revenue Periods
-                  </h3>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-[12px]">
-                    <thead className="bg-[#F7F7F7] text-[#717171]">
-                      <tr>
-                        <th className="p-3 pl-5 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                          Period
-                        </th>
-                        <th className="p-3 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                          Revenue
-                        </th>
-                        <th className="p-3 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                          Bookings
-                        </th>
-                        <th className="p-3 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                          Nights
-                        </th>
-                        <th className="p-3 pr-5 font-semibold uppercase tracking-[0.3px] text-[10px]">
-                          ADR
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#F0F0F0]">
-                      {topRevenuePeriods.map((row, idx) => {
-                    const fmtD = (ds: string) => { const d = new Date(ds + 'T00:00:00'); return `${d.getDate()} ${d.toLocaleDateString('en-ZA', { month: 'short', year: 'numeric' })}`; };
-                    return (
-                    <tr key={idx}>
-                          <td className="p-3 pl-5">
-                            <div className="text-[13px] font-medium text-[#222222]">{fmtD(row.start)} – {fmtD(row.end)}</div>
-                          </td>
-                          <td className="p-3 text-[13px] text-[#222222]">
-                            R {row.revenue.toLocaleString()}
-                          </td>
-                          <td className="p-3 text-[13px] text-[#717171]">
-                            {row.bookings}
-                          </td>
-                          <td className="p-3 text-[13px] text-[#717171]">
-                            {row.nights}
-                          </td>
-                          <td className="p-3 pr-5 text-[13px] text-[#222222]">
-                            R {row.adr.toLocaleString()}
-                          </td>
-                        </tr>);
-
-                    })}
-                    </tbody>
-                  </table>
-                </div>
-                {/* Peak insight */}
-                <div className="mx-5 mb-4 mt-3 p-3 bg-[#F0F9FF] rounded-[8px] flex items-start gap-2.5">
-                  <div className="w-5 h-5 rounded-full bg-[#007AFF20] flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="#007AFF"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round">
-                    
-                      <circle cx="12" cy="12" r="10" />
-                      <line x1="12" y1="16" x2="12" y2="12" />
-                      <line x1="12" y1="8" x2="12.01" y2="8" />
-                    </svg>
-                  </div>
-                  <p className="text-[12px] text-[#334155] leading-relaxed">
-                    {(() => {
-                      if (topRevenuePeriods.length === 0) return 'No revenue data available.';
-                      const peak = topRevenuePeriods[0];
-                      const fmtD = (ds: string) => { const d = new Date(ds + 'T00:00:00'); return `${d.getDate()} ${d.toLocaleDateString('en-ZA', { month: 'short', year: 'numeric' })}`; };
-                      return <>Peak period: <strong>{fmtD(peak.start)} – {fmtD(peak.end)}</strong> generating R {peak.revenue.toLocaleString()} from {peak.bookings} bookings.</>;
-                    })()}
-                  </p>
-                </div>
-              </div>
-            </div>
-          </>
-        }
-
-        {/* OCCUPANCY TAB */}
-        {activeTab === 'occupancy' &&
-        <>
-            {/* KPIs */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {(() => {
-                const avgOcc = occupancyTrendData.length > 0 ? Math.round(occupancyTrendData.reduce((s, o) => s + o.rate, 0) / occupancyTrendData.length) : 0;
-                const avgAdr = rateTrendData.length > 0 ? Math.round(rateTrendData.reduce((s, r) => s + r.adr, 0) / rateTrendData.length) : 0;
-                const avgRevpar = rateTrendData.length > 0 ? Math.round(rateTrendData.reduce((s, r) => s + r.revpar, 0) / rateTrendData.length) : 0;
-                const avgStayKpi = overviewKPIs.find(k => k.label === 'Avg Stay');
-                return [
-                  { label: 'Avg Occupancy', value: avgOcc > 0 ? `${avgOcc}%` : '--', trend: '', trendDetail: 'across properties', isPositive: avgOcc >= 50 },
-                  { label: 'Avg Daily Rate (ADR)', value: avgAdr > 0 ? `R ${avgAdr.toLocaleString()}` : '--', trend: '', trendDetail: 'per night', isPositive: true },
-                  { label: 'RevPAR', value: avgRevpar > 0 ? `R ${avgRevpar.toLocaleString()}` : '--', trend: '', trendDetail: 'rev per available night', isPositive: true },
-                  { label: 'Avg Stay Duration', value: avgStayKpi ? avgStayKpi.value : '--', trend: '', trendDetail: 'per booking', isPositive: true },
-                ];
-              })().map((kpi, idx) =>
-            <div
-              key={idx}
-              className="bg-white rounded-[12px] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.3px] text-[#B0B0B0] mb-1">
-                    {kpi.label}
-                  </div>
-                  <div className="text-[20px] font-bold tracking-[-0.3px] text-[#222222]">
-                    {kpi.value}
-                  </div>
-                  <div className="mt-1">
-                    {kpi.trend &&
-                <span
-                  className={`text-[12px] font-semibold ${kpi.isPositive ? 'text-[#00A699]' : 'text-[#D93900]'}`}>
-
-                        {kpi.trend}
-                      </span>
-                }
-                    <span className="text-[11px] text-[#B0B0B0] ml-1">
-                      {kpi.trendDetail}
-                    </span>
-                  </div>
-                </div>
-            )}
-            </div>
-
-            {/* Monthly Occupancy Rate + Rate Trends */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Monthly Occupancy — color-coded bars */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <div className="flex justify-between items-center mb-5">
-                  <h3 className="text-[15px] font-semibold text-[#222222]">
-                    Monthly Occupancy Rate
-                  </h3>
-                  <div className="flex gap-3 text-[11px] text-[#717171]">
-                    <div className="flex items-center gap-1">
-                      <div className="w-2 h-2 rounded-full bg-[#00A699]"></div>
-                      ≥70%
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <div className="w-2 h-2 rounded-full bg-[#E8913A]"></div>
-                      50-69%
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <div className="w-2 h-2 rounded-full bg-[#D93900]"></div>
-                      &lt;50%
-                    </div>
-                  </div>
-                </div>
-                <div className="h-[220px] w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                    data={occupancyTrendData}
-                    margin={{
-                      top: 20,
-                      right: 5,
-                      left: -15,
-                      bottom: 0
-                    }}>
-                    
-                      <CartesianGrid
-                      strokeDasharray="3 3"
-                      vertical={false}
-                      stroke="#F0F0F0" />
-                    
-                      <XAxis
-                      dataKey="month"
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{
-                        fontSize: 10,
-                        fill: '#B0B0B0'
-                      }}
-                      dy={10} />
-                    
-                      <YAxis
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{
-                        fontSize: 11,
-                        fill: '#B0B0B0'
-                      }}
-                      tickFormatter={(val) => `${val}%`}
-                      domain={[0, 100]} />
-                    
-                      <Tooltip
-                      contentStyle={{
-                        borderRadius: '8px',
-                        border: '1px solid #EBEBEB',
-                        boxShadow: '0 4px 12px rgba(0,0,0,0.08)'
-                      }}
-                      formatter={(value: number) => [
-                      `${value}%`,
-                      'Occupancy']
-                      } />
-                    
-                      <Bar
-                      dataKey="rate"
-                      radius={[4, 4, 0, 0]}
-                      label={{
-                        position: 'top',
-                        fontSize: 10,
-                        fill: '#717171',
-                        formatter: (val: number) => `${val}%`
-                      }}>
-                      
-                        {occupancyTrendData.map((entry, index) =>
-                      <Cell
-                        key={`occ-${index}`}
-                        fill={
-                        entry.rate >= 70 ?
-                        '#00A699' :
-                        entry.rate >= 50 ?
-                        '#E8913A' :
-                        '#D93900'
-                        } />
-
-                      )}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              {/* Rate Trends (ADR) */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <div className="flex justify-between items-center mb-5">
-                  <h3 className="text-[15px] font-semibold text-[#222222]">
-                    Rate Trends (ADR)
-                  </h3>
-                  <div className="flex gap-4 text-[11px] text-[#717171]">
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-2 h-2 rounded-full bg-[#007AFF]"></div>
-                      ADR
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-2 h-2 rounded-full bg-[#00A699]"></div>
-                      RevPAR
-                    </div>
-                  </div>
-                </div>
-                <div className="h-[220px] w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart
-                    data={rateTrendData}
-                    margin={{
-                      top: 5,
-                      right: 5,
-                      left: -15,
-                      bottom: 0
-                    }}>
-                    
-                      <CartesianGrid
-                      strokeDasharray="3 3"
-                      vertical={false}
-                      stroke="#F0F0F0" />
-                    
-                      <XAxis
-                      dataKey="month"
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{
-                        fontSize: 10,
-                        fill: '#B0B0B0'
-                      }}
-                      dy={10} />
-                    
-                      <YAxis
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{
-                        fontSize: 11,
-                        fill: '#B0B0B0'
-                      }}
-                      tickFormatter={(val) => `R ${val.toLocaleString()}`} />
-                    
-                      <Tooltip
-                      contentStyle={{
-                        borderRadius: '8px',
-                        border: '1px solid #EBEBEB',
-                        boxShadow: '0 4px 12px rgba(0,0,0,0.08)'
-                      }}
-                      formatter={(value: number) => [
-                      `R ${value.toLocaleString()}`,
-                      '']
-                      } />
-                    
-                      <Line
-                      type="monotone"
-                      dataKey="adr"
-                      stroke="#007AFF"
-                      strokeWidth={2.5}
-                      dot={{
-                        r: 3,
-                        fill: '#007AFF',
-                        strokeWidth: 0
-                      }} />
-                    
-                      <Line
-                      type="monotone"
-                      dataKey="revpar"
-                      stroke="#00A699"
-                      strokeWidth={2}
-                      strokeDasharray="6 4"
-                      dot={false} />
-                    
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-            </div>
-
-            {/* Occupancy by Property + Lead Time Analysis */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Occupancy by Property */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Occupancy by Property
-                </h3>
-                <div className="space-y-4">
-                  {propertyPerformance.length > 0 ? propertyPerformance.map((prop, idx) => {
-                    const occ = prop.occupancy;
-                    const color = occ >= 70 ? '#00A699' : occ >= 50 ? '#E8913A' : '#D93900';
-                    return (
-                <div key={idx}>
-                      <div className="flex justify-between items-center mb-1.5">
-                        <span className="text-[13px] font-medium text-[#222222]">
-                          {prop.name}
-                        </span>
-                        <span
-                      className={`text-[13px] font-semibold ${occ >= 70 ? 'text-[#00A699]' : occ >= 50 ? 'text-[#E8913A]' : 'text-[#D93900]'}`}>
-
-                          {occ}%
-                        </span>
-                      </div>
-                      <div className="h-[6px] bg-[#F0F0F0] rounded-full overflow-hidden">
-                        <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${occ}%`,
-                        backgroundColor: color
-                      }}>
-                    </div>
-                      </div>
-                    </div>);
-                  }) : <div className="text-[13px] text-[#B0B0B0] text-center py-4">No data available</div>}
-                </div>
-              </div>
-
-              {/* Lead Time Analysis */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <div className="flex justify-between items-center mb-4">
-                  <h3 className="text-[15px] font-semibold text-[#222222]">
-                    Lead Time Analysis
-                  </h3>
-                  <span className="text-[11px] text-[#B0B0B0]">
-                    Days between booking and check-in
-                  </span>
-                </div>
-                <div className="flex gap-6 mb-4">
-                  <div className="text-center">
-                    <div className="text-[24px] font-bold text-[#222222]">
-                      --
-                    </div>
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.3px] text-[#B0B0B0]">
-                      Avg Lead Time
-                    </div>
-                  </div>
-                  <div className="text-center">
-                    <div className="text-[24px] font-bold text-[#222222]">
-                      {propertyPerformance.reduce((s, p) => s + p.bookings, 0) || '--'}
-                    </div>
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.3px] text-[#B0B0B0]">
-                      Total Bookings
-                    </div>
-                  </div>
-                </div>
-                <div className="text-[13px] text-[#B0B0B0] text-center py-4">No lead time data available</div>
-              </div>
-            </div>
-
-            {/* Length of Stay + Lead Time vs Nightly Rate */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Length of Stay Distribution */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <div className="flex justify-between items-center mb-4">
-                  <h3 className="text-[15px] font-semibold text-[#222222]">
-                    Length of Stay Distribution
-                  </h3>
-                  <span className="text-[11px] text-[#B0B0B0]">
-                    Number of bookings by nights stayed
-                  </span>
-                </div>
-                <div className="flex gap-6 mb-4">
-                  <div className="text-center">
-                    <div className="text-[24px] font-bold text-[#222222]">
-                      {(() => { const k = overviewKPIs.find(k => k.label === 'Avg Stay'); return k ? k.value.replace(' nights', '') : '--'; })()}
-                    </div>
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.3px] text-[#B0B0B0]">
-                      Avg Nights
-                    </div>
-                  </div>
-                  <div className="text-center">
-                    <div className="text-[24px] font-bold text-[#222222]">
-                      {propertyPerformance.reduce((s, p) => s + p.bookings, 0) || '--'}
-                    </div>
-                    <div className="text-[10px] font-semibold uppercase tracking-[0.3px] text-[#B0B0B0]">
-                      Total Bookings
-                    </div>
-                  </div>
-                </div>
-                <div className="text-[13px] text-[#B0B0B0] text-center py-4">No length-of-stay distribution data available</div>
-              </div>
-
-              {/* Lead Time vs Nightly Rate scatter */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <div className="flex justify-between items-center mb-4">
-                  <h3 className="text-[15px] font-semibold text-[#222222]">
-                    Lead Time vs Nightly Rate
-                  </h3>
-                  <span className="text-[11px] text-[#B0B0B0]">
-                    Do earlier bookers pay more?
-                  </span>
-                </div>
-                <div className="text-[13px] text-[#B0B0B0] text-center py-8">No lead time vs rate data available</div>
-              </div>
-            </div>
-          </>
-        }
-
-        {/* CHANNELS TAB */}
-        {activeTab === 'channels' &&
-        <>
-            <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-              <h3 className="text-[15px] font-semibold text-[#222222] mb-2">
-                Booking Channel Mix
-              </h3>
-              <div className="flex items-center">
-                <div className="h-[180px] w-[180px] shrink-0">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                      data={channelMixData}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={50}
-                      outerRadius={80}
-                      paddingAngle={2}
-                      dataKey="value"
-                      stroke="none">
-                      
-                        {channelMixData.map((entry, index) =>
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                      )}
-                      </Pie>
-                      <Tooltip
-                      contentStyle={{
-                        borderRadius: '8px',
-                        border: '1px solid #EBEBEB',
-                        boxShadow: '0 4px 12px rgba(0,0,0,0.08)'
-                      }}
-                      formatter={(value: number) => [`${value}%`, 'Share']} />
-                    
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-                <div className="flex-1 pl-4 space-y-3">
-                  {channelMixData.map((channel, idx) =>
-                <div
-                  key={idx}
-                  className="flex items-center justify-between">
-                  
-                      <div className="flex items-center gap-2">
-                        <div
-                      className="w-2.5 h-2.5 rounded-sm"
-                      style={{
-                        backgroundColor: channel.color
-                      }}>
-                    </div>
-                        <span className="text-[13px] text-[#717171]">
-                          {channel.name}
-                        </span>
-                      </div>
-                      <span className="text-[14px] font-semibold text-[#222222]">
-                        {channel.value}%
-                      </span>
-                    </div>
-                )}
-                </div>
-              </div>
-            </div>
-          </>
-        }
-
-        {/* REVIEWS TAB */}
-        {activeTab === 'reviews' &&
-        <>
-            {/* KPIs */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {(() => {
-                const total = recentReviews.length;
-                const avgRating = total > 0 ? (recentReviews.reduce((s, r) => s + r.rating, 0) / total).toFixed(1) : '--';
-                const fiveStarCount = recentReviews.filter(r => r.rating === 5).length;
-                const fiveStarPct = total > 0 ? Math.round((fiveStarCount / total) * 100) : 0;
-                const propsRated = new Set(recentReviews.map(r => r.property)).size;
-                return [
-                  { label: 'Overall Rating', value: total > 0 ? `${avgRating} ★` : '--', detail: `${total} reviews total` },
-                  { label: 'Total Reviews', value: total > 0 ? String(total) : '--', detail: 'across all properties' },
-                  { label: '5-Star Rate', value: total > 0 ? `${fiveStarPct}%` : '--', detail: `${fiveStarCount} five-star reviews` },
-                  { label: 'Properties Rated', value: propsRated > 0 ? String(propsRated) : '--', detail: `of ${properties.length} total` },
-                ];
-              })().map((kpi, idx) =>
-            <div
-              key={idx}
-              className="bg-white rounded-[12px] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.3px] text-[#B0B0B0] mb-1">
-                    {kpi.label}
-                  </div>
-                  <div className="text-[24px] font-bold tracking-[-0.3px] text-[#222222]">
-                    {kpi.value}
-                  </div>
-                  <div className="text-[11px] text-[#B0B0B0] mt-0.5">
-                    {kpi.detail}
-                  </div>
-                </div>
-            )}
-            </div>
-
-            {/* Rating Distribution + Ratings by Property */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Rating Distribution */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Rating Distribution
-                </h3>
-                <div className="space-y-3">
-                  {(() => {
-                    const total = recentReviews.length;
-                    const starColors: Record<number, string> = { 5: '#00A699', 4: '#007AFF', 3: '#E8913A', 2: '#D93900', 1: '#D93900' };
-                    return [5, 4, 3, 2, 1].map(s => {
-                      const count = recentReviews.filter(r => r.rating === s).length;
-                      return { stars: s, count, pct: total > 0 ? Math.round((count / total) * 100) : 0, color: starColors[s] };
-                    });
-                  })().map((item, idx) =>
-                <div key={idx} className="flex items-center gap-3">
-                      <span className="text-[13px] text-[#DDAD4F] w-[60px] flex-shrink-0 tracking-tight">
-                        {'★'.repeat(item.stars)}
-                        {'☆'.repeat(5 - item.stars)}
-                      </span>
-                      <div className="flex-1 h-[18px] bg-[#F0F0F0] rounded-[3px] overflow-hidden">
-                        <div
-                      className="h-full rounded-[3px] flex items-center pl-2"
-                      style={{
-                        width: `${Math.max(item.pct > 0 ? item.pct : 0, item.pct > 0 ? 12 : 2)}%`,
-                        backgroundColor: item.color
-                      }}>
-                      
-                          {item.pct >= 15 &&
-                      <span className="text-[10px] font-semibold text-white">
-                              {item.pct}%
-                            </span>
-                      }
-                        </div>
-                      </div>
-                      <span className="text-[13px] font-medium text-[#222222] w-[20px] text-right flex-shrink-0">
-                        {item.count}
-                      </span>
-                    </div>
-                )}
-                </div>
-              </div>
-
-              {/* Ratings by Property */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Ratings by Property
-                </h3>
-                <div className="space-y-4">
-                  {(() => {
-                    const propReviews: Record<string, number[]> = {};
-                    recentReviews.forEach(r => {
-                      if (!propReviews[r.property]) propReviews[r.property] = [];
-                      propReviews[r.property].push(r.rating);
-                    });
-                    const entries = Object.entries(propReviews).map(([name, ratings]) => ({
-                      name,
-                      rating: parseFloat((ratings.reduce((s, r) => s + r, 0) / ratings.length).toFixed(1)),
-                      color: (ratings.reduce((s, r) => s + r, 0) / ratings.length) >= 4.5 ? '#00A699' : '#007AFF',
-                    })).sort((a, b) => b.rating - a.rating);
-                    if (entries.length === 0) return <div className="text-[13px] text-[#B0B0B0] text-center py-4">No review data available</div>;
-                    return entries.map((prop, idx) =>
-                <div key={idx}>
-                      <div className="flex justify-between items-center mb-1.5">
-                        <span className="text-[13px] font-medium text-[#222222]">
-                          {prop.name}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <div className="flex-1 h-[6px] bg-[#F0F0F0] rounded-full overflow-hidden">
-                          <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${prop.rating / 5 * 100}%`,
-                          backgroundColor: prop.color
-                        }}>
-                      </div>
-                        </div>
-                        <span className="text-[13px] font-semibold text-[#007AFF] flex-shrink-0">
-                          {prop.rating}
-                        </span>
-                      </div>
-                    </div>);
-                  })()}
-                </div>
-              </div>
-            </div>
-
-            {/* Recent Reviews */}
-            <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB] overflow-hidden">
-              <div className="p-5 border-b border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222]">
-                  Recent Reviews
-                </h3>
-              </div>
-              <div className="divide-y divide-[#F0F0F0]">
-                {recentReviews.map((review) => {
-                const colors = [
-                '#00A699',
-                '#007AFF',
-                '#8B5CF6',
-                '#E8913A',
-                '#D93900'];
-
-                const colorIdx = review.guest.charCodeAt(0) % colors.length;
-                const platformColor = '#FF385C';
-                return (
-                  <div key={review.id} className="p-5">
-                      <div className="flex justify-between items-start">
-                        <div className="flex items-center gap-3">
-                          <div
-                          className="w-9 h-9 rounded-full flex items-center justify-center text-[13px] font-bold text-white"
-                          style={{
-                            backgroundColor: colors[colorIdx]
-                          }}>
-                          
-                            {review.guest.charAt(0)}
-                          </div>
-                          <div>
-                            <div className="text-[14px] font-semibold text-[#222222]">
-                              {review.guest}
-                            </div>
-                            <div className="text-[12px] text-[#B0B0B0]">
-                              {review.date}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <div className="flex text-[#DDAD4F] text-[13px]">
-                            {'★'.repeat(review.rating)}
-                            {'☆'.repeat(5 - review.rating)}
-                          </div>
-                          <div className="w-5 h-5 rounded-[4px] bg-[#FF385C] flex items-center justify-center flex-shrink-0">
-                            <span className="text-white text-[10px] font-bold">
-                              A
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                      <p className="text-[13px] text-[#717171] leading-relaxed mt-3">
-                        {review.text}
-                      </p>
-                      <div className="text-[12px] text-[#B0B0B0] mt-2 font-medium">
-                        {review.property}
-                      </div>
-                    </div>);
-
-              })}
-              </div>
-            </div>
-          </>
-        }
-
-        {/* GUESTS TAB */}
-        {activeTab === 'guests' &&
-        <>
-            {/* KPIs */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {(() => {
-                const totalBookings = propertyPerformance.reduce((s, p) => s + p.bookings, 0);
-                const countriesCount = guestCountries.length;
-                return [
-                  { label: 'Total Bookings', value: totalBookings > 0 ? String(totalBookings) : '--', detail: 'confirmed bookings' },
-                  { label: 'Countries', value: countriesCount > 0 ? String(countriesCount) : '--', detail: 'unique origins' },
-                  { label: 'Top Country', value: guestCountries.length > 0 ? guestCountries[0].country : '--', detail: guestCountries.length > 0 ? `${guestCountries[0].percentage}% of guests` : '' },
-                  { label: 'Properties', value: propertyPerformance.length > 0 ? String(propertyPerformance.length) : '--', detail: 'active listings' },
-                ];
-              })().map((kpi, idx) =>
-            <div
-              key={idx}
-              className="bg-white rounded-[12px] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-
-                  <div className="text-[11px] font-semibold uppercase tracking-[0.3px] text-[#B0B0B0] mb-1">
-                    {kpi.label}
-                  </div>
-                  <div className="text-[24px] font-bold tracking-[-0.3px] text-[#222222]">
-                    {kpi.value}
-                  </div>
-                  <div className="text-[11px] text-[#B0B0B0] mt-0.5">
-                    {kpi.detail}
-                  </div>
-                </div>
-            )}
-            </div>
-
-            {/* Guest Countries + Guest Languages */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Guest Countries */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Guest Countries
-                </h3>
-                <div className="space-y-3">
-                  {(guestCountries.length > 0 ? guestCountries : []).map((item, idx) =>
-                <div key={idx} className="flex items-center gap-3">
-                      <span className="text-[13px] text-[#222222] w-[110px] flex-shrink-0 font-medium">
-                        {item.country}
-                      </span>
-                      <div className="flex-1 flex items-center gap-2">
-                        <div className="flex items-center gap-1.5 flex-1">
-                          {item.percentage >= 5 &&
-                      <span className="text-[10px] font-semibold text-white bg-[#007AFF] rounded-[3px] px-1.5 py-[1px] flex-shrink-0">
-                              {item.percentage}%
-                            </span>
-                      }
-                          <div className="flex-1 h-[6px] bg-[#F0F0F0] rounded-full overflow-hidden">
-                            <div
-                          className="h-full bg-[#007AFF] rounded-full"
-                          style={{
-                            width: `${item.percentage * 2.5}%`
-                          }}>
-                        </div>
-                          </div>
-                        </div>
-                        <span className="text-[13px] font-medium text-[#222222] w-[28px] text-right flex-shrink-0">
-                          {item.percentage}%
-                        </span>
-                      </div>
-                    </div>
-                )}
-                {guestCountries.length === 0 && <div className="text-[13px] text-[#B0B0B0] text-center py-4">No guest country data available</div>}
-                </div>
-              </div>
-
-              {/* Guest Languages */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Guest Languages
-                </h3>
-                <div className="space-y-3">
-                  {guestLanguages.map((item, idx) =>
-                <div key={idx} className="flex items-center gap-3">
-                      <span className="text-[13px] text-[#222222] w-[110px] flex-shrink-0 font-medium">
-                        {item.language}
-                      </span>
-                      <div className="flex-1 flex items-center gap-2">
-                        <div className="flex items-center gap-1.5 flex-1">
-                          {item.percentage >= 5 &&
-                      <span className="text-[10px] font-semibold text-white bg-[#00A699] rounded-[3px] px-1.5 py-[1px] flex-shrink-0">
-                              {item.percentage}%
-                            </span>
-                      }
-                          <div className="flex-1 h-[6px] bg-[#F0F0F0] rounded-full overflow-hidden">
-                            <div
-                          className="h-full bg-[#00A699] rounded-full"
-                          style={{ width: `${item.percentage * 2.5}%` }}>
-                        </div>
-                          </div>
-                        </div>
-                        <span className="text-[13px] font-medium text-[#222222] w-[28px] text-right flex-shrink-0">
-                          {item.percentage}%
-                        </span>
-                      </div>
-                    </div>
-                )}
-                {guestLanguages.length === 0 && <div className="text-[13px] text-[#B0B0B0] text-center py-4">No language data available</div>}
-                </div>
-              </div>
-            </div>
-          </>
-        }
-
-        {/* SEASONALITY TAB */}
-        {activeTab === 'seasonality' &&
-        <>
-            {/* Occupancy Heatmap */}
-            <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-              <div className="flex justify-between items-center mb-5">
-                <h3 className="text-[15px] font-semibold text-[#222222]">
-                  Occupancy Heatmap — 12-Month View
-                </h3>
-                <div className="flex gap-3 text-[11px] text-[#717171]">
-                  <div className="flex items-center gap-1">
-                    <div className="w-2 h-2 rounded-full bg-[#00A699]"></div>
-                    High (≥75%)
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <div className="w-2 h-2 rounded-full bg-[#E8913A]"></div>Mid
-                    (50-74%)
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <div className="w-2 h-2 rounded-full bg-[#D93900]"></div>Low
-                    (&lt;50%)
-                  </div>
-                </div>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-[12px]">
-                  <thead>
-                    <tr>
-                      <th className="text-left p-2 text-[#B0B0B0] font-medium w-[100px]"></th>
-                      {(() => {
-                    const months: string[] = [];
-                    const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-                    const now = new Date();
-                    for (let i = 0; i < 12; i++) {
-                      const d = new Date(now.getFullYear(), now.getMonth() - 11 + i, 1);
-                      months.push(MONTH_NAMES[d.getMonth()]);
-                    }
-                    return months;
-                  })().map((m, i) =>
-                    <th
-                      key={i}
-                      className="p-2 text-center text-[#B0B0B0] font-medium">
-                          {m}
-                        </th>
-                    )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {occupancyHeatmap.length > 0 ? occupancyHeatmap.map((prop, idx) =>
-                  <tr key={idx}>
-                        <td className="p-2 text-[13px] font-medium text-[#222222] whitespace-nowrap">
-                          {prop.property}
-                        </td>
-                        {prop.months.map((m, mIdx) => {
-                      const bg = m.rate >= 75 ? 'bg-[#00A699] text-white' : m.rate >= 50 ? 'bg-[#FFF3E0] text-[#E8913A]' : m.rate > 0 ? 'bg-[#FEF2F2] text-[#D93900]' : 'bg-[#F0F0F0] text-[#B0B0B0]';
-                      return (
-                        <td key={mIdx} className="p-1.5 text-center">
-                            <div className={`rounded-[6px] py-1.5 px-1 text-[12px] font-semibold ${bg}`}>
-                              {m.rate > 0 ? `${m.rate}%` : '--'}
-                            </div>
-                          </td>);
-
-                    })}
-                      </tr>
-                  ) : <tr><td colSpan={13} className="p-4 text-center text-[13px] text-[#B0B0B0]">No heatmap data available</td></tr>}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Booking Patterns + Check-in Day */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Check-in Day Distribution */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Check-in Day Distribution
-                </h3>
-                {dowStats.length > 0 ?
-                <ResponsiveContainer width="100%" height={200}>
-                  <BarChart data={dowStats}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#F0F0F0" />
-                    <XAxis dataKey="day" tick={{ fontSize: 12 }} />
-                    <YAxis tick={{ fontSize: 12 }} />
-                    <Tooltip />
-                    <Bar dataKey="count" fill="#00A699" radius={[4,4,0,0]} />
-                  </BarChart>
-                </ResponsiveContainer> :
-                <div className="text-[13px] text-[#B0B0B0] text-center py-8">No check-in pattern data available</div>
-                }
-              </div>
-
-              {/* Check-out Day Distribution */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Check-out Day Distribution
-                </h3>
-                {checkoutDowStats.length > 0 ?
-                <ResponsiveContainer width="100%" height={200}>
-                  <BarChart data={checkoutDowStats}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#F0F0F0" />
-                    <XAxis dataKey="day" tick={{ fontSize: 12 }} />
-                    <YAxis tick={{ fontSize: 12 }} />
-                    <Tooltip />
-                    <Bar dataKey="count" fill="#E8913A" radius={[4,4,0,0]} />
-                  </BarChart>
-                </ResponsiveContainer> :
-                <div className="text-[13px] text-[#B0B0B0] text-center py-8">No check-out pattern data available</div>
-                }
-              </div>
-            </div>
-
-            {/* Booking Time of Day */}
-            <div className="grid grid-cols-1 gap-4">
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Booking Time of Day (SAST)
-                </h3>
-                {hourDistribution.length > 0 ?
-                <ResponsiveContainer width="100%" height={200}>
-                  <BarChart data={hourDistribution}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#F0F0F0" />
-                    <XAxis dataKey="hour" tick={{ fontSize: 10 }} interval={2} />
-                    <YAxis tick={{ fontSize: 12 }} />
-                    <Tooltip />
-                    <Bar dataKey="count" fill="#007AFF" radius={[4,4,0,0]} />
-                  </BarChart>
-                </ResponsiveContainer> :
-                <div className="text-[13px] text-[#B0B0B0] text-center py-8">No booking time data available</div>
-                }
-              </div>
-            </div>
-
-            {/* Avg Stay by Property */}
-            <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB] sm:w-1/2">
-              <div className="flex justify-between items-center mb-4">
-                <h3 className="text-[15px] font-semibold text-[#222222]">
-                  Avg Stay by Property
-                </h3>
-                <span className="text-[11px] text-[#B0B0B0]">
-                  Average length of stay in nights
-                </span>
-              </div>
-              <div className="space-y-4">
-                {propertyPerformance.length > 0 ? propertyPerformance.map((prop, idx) => {
-                  const nights = parseFloat(prop.avgStay) || 0;
-                  const color = nights >= 4 ? '#007AFF' : '#00A699';
-                  return (
-              <div key={idx}>
-                    <div className="flex justify-between items-center mb-1.5">
-                      <span className="text-[13px] font-medium text-[#222222]">
-                        {prop.name}
-                      </span>
-                      <span className="text-[13px] font-semibold text-[#222222]">
-                        {prop.avgStay}
-                      </span>
-                    </div>
-                    <div className="h-[22px] bg-[#F0F0F0] rounded-[4px] overflow-hidden">
-                      <div
-                    className="h-full rounded-[4px] flex items-center pl-2.5"
-                    style={{
-                      width: `${Math.min(nights / 7 * 100, 100)}%`,
-                      backgroundColor: color
-                    }}>
-
-                        <span className="text-[11px] font-semibold text-white">
-                          {nights.toFixed(1)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>);
-                }) : <div className="text-[13px] text-[#B0B0B0] text-center py-4">No data available</div>}
-              </div>
-            </div>
-          </>
-        }
-
-        {/* INSIGHTS TAB */}
-        {activeTab === 'insights' &&
-        <>
-            {/* Revenue & Pricing + Occupancy & Demand */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Revenue & Pricing Insights */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Revenue & Pricing Insights
-                </h3>
-                <div className="space-y-4">
-                  <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-[8px] bg-[#FEE2E2] flex items-center justify-center flex-shrink-0 mt-0.5">
-                      <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#D93900"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round">
-                      
-                        <polyline points="23 6 13.5 15.5 8.5 10.5 1 18" />
-                        <polyline points="17 6 23 6 23 12" />
-                      </svg>
-                    </div>
-                    <div>
-                      <div className="text-[13px] font-semibold text-[#222222]">
-                        Revenue trend
-                      </div>
-                      <p className="text-[12px] text-[#717171] leading-relaxed mt-0.5">
-                        {(() => {
-                          if (revenueData.length < 2) return 'Not enough data to determine trend.';
-                          const last = revenueData[revenueData.length - 1];
-                          const prev = revenueData[revenueData.length - 2];
-                          if ((prev.paid + prev.booked) === 0) return `Latest month (${last.month}): R ${(last.paid + last.booked).toLocaleString()}.`;
-                          const change = Math.round((((last.paid + last.booked) - (prev.paid + prev.booked)) / (prev.paid + prev.booked)) * 100);
-                          return `${last.month} revenue is R ${(last.paid + last.booked).toLocaleString()} vs R ${(prev.paid + prev.booked).toLocaleString()} in ${prev.month} (${change >= 0 ? '+' : ''}${change}%).`;
-                        })()}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-[8px] bg-[#D1FAE5] flex items-center justify-center flex-shrink-0 mt-0.5">
-                      <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#00A699"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round">
-                      
-                        <circle cx="12" cy="12" r="10" />
-                        <path d="M8 14s1.5 2 4 2 4-2 4-2" />
-                        <line x1="9" y1="9" x2="9.01" y2="9" />
-                        <line x1="15" y1="9" x2="15.01" y2="9" />
-                      </svg>
-                    </div>
-                    <div>
-                      <div className="text-[13px] font-semibold text-[#222222]">
-                        {revenueByProperty.length > 0 ? `Top earner: ${revenueByProperty[0].name}` : 'Top earner'}
-                      </div>
-                      <p className="text-[12px] text-[#717171] leading-relaxed mt-0.5">
-                        {revenueByProperty.length > 0
-                          ? `Generating R ${revenueByProperty[0].revenue.toLocaleString()} (${revenueByProperty[0].percentage}% of total revenue).`
-                          : 'No property revenue data available.'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-[8px] bg-[#DBEAFE] flex items-center justify-center flex-shrink-0 mt-0.5">
-                      <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#007AFF"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round">
-                      
-                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-                      </svg>
-                    </div>
-                    <div>
-                      <div className="text-[13px] font-semibold text-[#222222]">
-                        {(() => { const direct = channelMixData.find(c => c.name === 'Direct'); return direct ? `Direct bookings at ${direct.value}%` : 'Direct bookings'; })()}
-                      </div>
-                      <p className="text-[12px] text-[#717171] leading-relaxed mt-0.5">
-                        {(() => { const direct = channelMixData.find(c => c.name === 'Direct'); return direct ? `Direct bookings represent ${direct.value}% of your channel mix. Keep promoting your direct booking link to save on commissions.` : 'No direct booking data available.'; })()}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Occupancy & Demand Insights */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Occupancy & Demand Insights
-                </h3>
-                <div className="space-y-4">
-                  <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-[8px] bg-[#FEF3C7] flex items-center justify-center flex-shrink-0 mt-0.5">
-                      <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#E8913A"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round">
-                      
-                        <rect
-                        x="3"
-                        y="4"
-                        width="18"
-                        height="18"
-                        rx="2"
-                        ry="2" />
-                      
-                        <line x1="16" y1="2" x2="16" y2="6" />
-                        <line x1="8" y1="2" x2="8" y2="6" />
-                        <line x1="3" y1="10" x2="21" y2="10" />
-                      </svg>
-                    </div>
-                    <div>
-                      <div className="text-[13px] font-semibold text-[#222222]">
-                        Occupancy overview
-                      </div>
-                      <p className="text-[12px] text-[#717171] leading-relaxed mt-0.5">
-                        {occupancyTrendData.length > 0
-                          ? `Average occupancy is ${Math.round(occupancyTrendData.reduce((s, o) => s + o.rate, 0) / occupancyTrendData.length)}% across the tracked period. Consider seasonal pricing adjustments for low-occupancy months.`
-                          : 'No occupancy data available yet.'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-[8px] bg-[#EDE9FE] flex items-center justify-center flex-shrink-0 mt-0.5">
-                      <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#8B5CF6"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round">
-                      
-                        <circle cx="12" cy="12" r="10" />
-                        <polyline points="12 6 12 12 16 14" />
-                      </svg>
-                    </div>
-                    <div>
-                      <div className="text-[13px] font-semibold text-[#222222]">
-                        Booking volume
-                      </div>
-                      <p className="text-[12px] text-[#717171] leading-relaxed mt-0.5">
-                        {(() => {
-                          const total = propertyPerformance.reduce((s, p) => s + p.bookings, 0);
-                          return total > 0
-                            ? `${total} total bookings across ${propertyPerformance.length} ${propertyPerformance.length === 1 ? 'property' : 'properties'} in the tracked period.`
-                            : 'No booking data available yet.';
-                        })()}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Guest & Channel + Reviews & Quality */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Guest & Channel Insights */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Guest & Channel Insights
-                </h3>
-                <div className="space-y-4">
-                  <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-[8px] bg-[#D1FAE5] flex items-center justify-center flex-shrink-0 mt-0.5">
-                      <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#00A699"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round">
-                      
-                        <circle cx="12" cy="12" r="10" />
-                        <line x1="2" y1="12" x2="22" y2="12" />
-                        <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-                      </svg>
-                    </div>
-                    <div>
-                      <div className="text-[13px] font-semibold text-[#222222]">
-                        {guestCountries.length > 0 ? `Top guest market: ${guestCountries[0].country}` : 'Top guest market'}
-                      </div>
-                      <p className="text-[12px] text-[#717171] leading-relaxed mt-0.5">
-                        {guestCountries.length > 0
-                          ? `${guestCountries[0].percentage}% of guests from ${guestCountries[0].country}. Consider tailoring welcome guides and listing descriptions for this audience.`
-                          : 'No guest country data available.'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-[8px] bg-[#FEF3C7] flex items-center justify-center flex-shrink-0 mt-0.5">
-                      <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#E8913A"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round">
-                      
-                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                        <line x1="12" y1="9" x2="12" y2="13" />
-                        <line x1="12" y1="17" x2="12.01" y2="17" />
-                      </svg>
-                    </div>
-                    <div>
-                      <div className="text-[13px] font-semibold text-[#222222]">
-                        Channel mix overview
-                      </div>
-                      <p className="text-[12px] text-[#717171] leading-relaxed mt-0.5">
-                        {channelMixData.length > 0
-                          ? `Top channel: ${channelMixData[0].name} at ${channelMixData[0].value}% of bookings.`
-                          : 'No channel data available.'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-[8px] bg-[#FEF3C7] flex items-center justify-center flex-shrink-0 mt-0.5">
-                      <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#E8913A"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round">
-                      
-                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                        <line x1="12" y1="9" x2="12" y2="13" />
-                        <line x1="12" y1="17" x2="12.01" y2="17" />
-                      </svg>
-                    </div>
-                    <div>
-                      <div className="text-[13px] font-semibold text-[#222222]">
-                        Property count
-                      </div>
-                      <p className="text-[12px] text-[#717171] leading-relaxed mt-0.5">
-                        {propertyPerformance.length > 0
-                          ? `Managing ${propertyPerformance.length} active ${propertyPerformance.length === 1 ? 'property' : 'properties'}.`
-                          : 'No property data available.'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Reviews & Quality Insights */}
-              <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-                <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                  Reviews & Quality Insights
-                </h3>
-                <div className="space-y-4">
-                  <div className="flex items-start gap-3">
-                    <div className="w-8 h-8 rounded-[8px] bg-[#DBEAFE] flex items-center justify-center flex-shrink-0 mt-0.5">
-                      <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#007AFF"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round">
-                      
-                        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                      </svg>
-                    </div>
-                    <div>
-                      <div className="text-[13px] font-semibold text-[#222222]">
-                        Reviews summary
-                      </div>
-                      <p className="text-[12px] text-[#717171] leading-relaxed mt-0.5">
-                        {(() => {
-                          if (recentReviews.length === 0) return 'No reviews data available.';
-                          const avg = (recentReviews.reduce((s, r) => s + r.rating, 0) / recentReviews.length).toFixed(1);
-                          return `${avg}/5 across ${recentReviews.length} reviews.`;
-                        })()}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Revenue Predictions */}
-            <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB] overflow-hidden">
-              <div className="p-5 pb-3">
-                <h3 className="text-[15px] font-semibold text-[#222222]">
-                  Revenue Predictions (3-Month Forecast)
-                </h3>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-[12px]">
-                  <thead className="bg-[#F7F7F7] text-[#717171]">
-                    <tr>
-                      <th className="p-3 pl-5 font-semibold uppercase tracking-[0.3px] text-[10px] text-left">
-                        Month
-                      </th>
-                      <th className="p-3 font-semibold uppercase tracking-[0.3px] text-[10px] text-left">
-                        Predicted Revenue
-                      </th>
-                      <th className="p-3 font-semibold uppercase tracking-[0.3px] text-[10px] text-left">
-                        Est. Bookings
-                      </th>
-                      <th className="p-3 pr-5 font-semibold uppercase tracking-[0.3px] text-[10px] text-left">
-                        Est. Nights
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F0F0F0]">
-                    {(revenueData.length > 0 ? (() => {
-                      const avg3 = revenueData.length >= 3
-                        ? Math.round(revenueData.slice(-3).reduce((s, m) => s + (m.paid + m.booked), 0) / 3)
-                        : Math.round(revenueData.reduce((s, m) => s + (m.paid + m.booked), 0) / revenueData.length);
-                      const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-                      const now = new Date();
-                      return [1, 2, 3].map(offset => {
-                        const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
-                        return { month: `${months[d.getMonth()]} ${d.getFullYear()}`, revenue: `R ${avg3.toLocaleString()}`, bookings: '--', nights: '--' };
-                      });
-                    })() : []).map((row, idx) =>
-                  <tr key={idx}>
-                        <td className="p-3 pl-5 text-[13px] font-medium text-[#222222]">
-                          {row.month}
-                          <span className="ml-2 text-[10px] font-semibold text-[#007AFF] bg-[#007AFF10] px-1.5 py-[1px] rounded-[3px]">
-                            forecast
-                          </span>
-                        </td>
-                        <td className="p-3 text-[13px] text-[#222222]">
-                          {row.revenue}
-                        </td>
-                        <td className="p-3 text-[13px] text-[#717171]">
-                          {row.bookings}
-                        </td>
-                        <td className="p-3 pr-5 text-[13px] text-[#717171]">
-                          {row.nights}
-                        </td>
-                      </tr>
-                  )}
-                  </tbody>
-                </table>
-              </div>
-              <div className="px-5 py-3 text-[11px] text-[#B0B0B0] italic">
-                Based on same-month historical data where available, otherwise
-                3-month average.
-              </div>
-            </div>
-
-            {/* Pipeline Summary */}
-            <div className="bg-white rounded-[12px] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-              <h3 className="text-[15px] font-semibold text-[#222222] mb-4">
-                Pipeline Summary
-              </h3>
-              <div className="grid grid-cols-3 gap-3">
-                {[
-              {
-                label: 'Total Revenue',
-                value: (() => { const t = revenueData.reduce((s, m) => s + (m.paid + m.booked), 0); return t > 0 ? `R ${t.toLocaleString()}` : '--'; })()
-              },
-              {
-                label: 'Net Revenue',
-                value: netRevenue > 0 ? `R ${netRevenue.toLocaleString()}` : '--'
-              },
-              {
-                label: 'Deductions %',
-                value: commissionPercentage > 0 ? `${commissionPercentage}%` : '--'
-              }].
-              map((kpi, idx) =>
-              <div key={idx} className="bg-[#F7F7F7] rounded-[10px] p-4">
-                    <div className="text-[11px] font-semibold uppercase tracking-[0.3px] text-[#B0B0B0] mb-1">
-                      {kpi.label}
-                    </div>
-                    <div className="text-[22px] font-bold tracking-[-0.3px] text-[#222222]">
-                      {kpi.value}
-                    </div>
-                  </div>
-              )}
-              </div>
-            </div>
-          </>
-        }
-
-        {/* PLACEHOLDER FOR OTHER TABS */}
-        {['patterns', 'market'].includes(activeTab) &&
-        <div className="bg-white rounded-[12px] p-8 text-center shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] border border-[#EBEBEB]">
-            <div className="w-12 h-12 bg-[#F7F7F7] rounded-full flex items-center justify-center mx-auto mb-4">
-              <span className="text-[20px]">📊</span>
-            </div>
-            <h3 className="text-[15px] font-semibold text-[#222222] mb-2 capitalize">
-              {activeTab} Data
-            </h3>
-            <p className="text-[14px] text-[#717171] max-w-[250px] mx-auto">
-              Detailed {activeTab} analytics and visualizations will appear
-              here.
-            </p>
-          </div>
-        }
-      </div>
     </div>);
+
+}
+
+/** Names, bars and numbers. A bar with `more` opens in place. */
+function Bars({ rows, unit = '' }: { rows: { name: string; n: number; more?: React.ReactNode }[]; unit?: string }) {
+  const [open, setOpen] = useState('');
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  return (
+    <div className="px-4 py-2.5">
+      {rows.map((r) => {
+        const inside = (
+          <>
+            <span className="truncate">{r.name}</span>
+            <span className="h-3 rounded-full bg-[#F0F0F0] overflow-hidden"><span className="block h-full rounded-full" style={{ width: `${(100 * r.n) / max}%`, background: BLUE }} /></span>
+            <span className="text-right font-semibold tabular-nums">{r.n}{unit}</span>
+          </>);
+        const look = 'w-full grid grid-cols-[92px_minmax(0,136px)_1fr] sm:grid-cols-[140px_minmax(0,1fr)_64px] gap-2.5 items-center h-7 text-[13px] text-left text-[#222222]';
+        return (
+          <div key={r.name}>
+            {r.more ? <button type="button" aria-expanded={open === r.name} onClick={() => setOpen(open === r.name ? '' : r.name)} className={look}>{inside}</button> : <div className={look}>{inside}</div>}
+            {r.more && open === r.name && <p className={`${NOTE} pb-2`}>{r.more}</p>}
+          </div>);
+
+      })}
+    </div>);
+
+}
+
+function Income(props: Props) {
+  const { d, period, houses } = props;
+  const [side, setSide] = useState<'gross' | 'net'>('gross');
+  const [all, setAll] = useState(false);
+  const c = d.display_currency;
+  const s = d.summary;
+  const months = monthsIn(period);
+  const now = new Map(d.revenue_timeline.map((m) => [m.month, m]));
+  const old = new Map((d.prior_summary?.revenue_timeline || []).map((m) => [m.month, m]));
+  const worth = (m?: { total: number; deductions: number }) => (m ? m.total - (side === 'net' ? m.deductions : 0) : 0);
+  const priced = s.total_bookings - s.price_unknown.bookings;
+  const oneYear = months[0].slice(0, 4) === months[months.length - 1].slice(0, 4);
+  const y = months[months.length - 1].slice(0, 4);
+  const nights = (k: string) => d.occupancy_timeline.filter((o) => o.month === k).reduce((a, o) => a + o.nights, 0);
+  // Empty of arrivals, yet slept in: a long stay from an earlier month.
+  const empty = months.filter((k) => !now.get(k)?.total && nights(k) >= 15);
+  const runs = d.top_revenue_periods;
+  const house = [...d.revenue_by_property].sort((a, b) => b.total - a.total);
+  const total = house.reduce((a, h) => a + h.total, 0);
+  const full = (id: number) => share(d.occupancy_timeline.filter((o) => o.property_id === id).reduce((a, o) => a + o.nights, 0), fullOf(props).days / Math.max(1, s.properties_count));
+  return (
+    <>
+      <Group title="Income">
+        <Stats items={[{ value: cash(s.total_revenue, c), label: 'from guests' }, { value: cash(s.net_revenue, c), label: 'you keep' }]} />
+        <Stats items={[{ value: `${share(s.total_deductions, s.total_revenue)}%`, label: 'goes to fees' }, { value: cash(priced ? s.total_revenue / priced : 0, c), label: 'average booking' }]} />
+      </Group>
+
+      <h2 className="text-[15px] font-semibold text-[#222222] pb-2">Against last year</h2>
+      <Chips label="Which income" className="mb-3" options={[['gross', 'From guests'], ['net', 'You keep']]} value={side} onChange={setSide} />
+      <Group note={empty.length ? `${listed(empty.map(monthOf))} ${empty.length === 1 ? 'is' : 'are'} empty because long stays from earlier filled ${empty.length === 1 ? 'it' : 'them'}.` : undefined}>
+        <Table cols="1.2fr 1fr 1fr .8fr" head={['', oneYear ? y : 'Income', oneYear ? String(Number(y) - 1) : 'Year before', 'Change']} rows={months.map((k) => {
+          const m = now.get(k);
+          const n = nights(k);
+          return {
+            key: k,
+            cells: [oneYear ? monthOf(k) : `${monthOf(k).slice(0, 3)} ${k.slice(0, 4)}`, cash(worth(m), c), cash(worth(old.get(yearBefore(k))), c), signed(worth(m), worth(old.get(yearBefore(k))))],
+            more: m && m.bookings ?
+            `${count(m.bookings, 'booking')} for ${count(m.nights, 'night')}, ${cash(m.total / Math.max(1, m.nights), c)} a night. ${cash(m.deductions, c)} went to fees. ${count(n, 'night')} taken in the month itself.` :
+            `No arrivals. ${count(n, 'night')} taken.`,
+          };
+        })} />
+      </Group>
+
+      {house.length > 1 &&
+      <Group title="By house">
+          <Bars unit="%" rows={house.map((h) => ({
+          name: shortHouse(h.property, houses), n: share(h.total, total),
+          more: `${cash(h.total, c)} from ${count(h.bookings, 'booking')}, ${cash(h.total / Math.max(1, h.nights), c)} a night. ${full(h.property_id)}% of nights booked, ${one(h.nights / Math.max(1, h.bookings))} nights a stay.${h.top_platform ? ` Most came from ${channelName(h.top_platform)}.` : ''}`,
+        }))} />
+        </Group>
+      }
+
+      {runs.length > 0 &&
+      <>
+          <Group title="Best runs without a gap">
+            {(all ? runs : runs.slice(0, 4)).map((r) =>
+          <Row key={r.start} title={dates(r.start, r.end)} lines={[`${count(r.bookings, 'booking')}, ${count(r.nights, 'night')}`]} right={cash(r.revenue, c)} />
+          )}
+          </Group>
+          {runs.length > 4 && !all && <button type="button" onClick={() => setAll(true)} className={`${BTN} -mt-2 mb-[22px]`}>Show all {runs.length}</button>}
+        </>
+      }
+    </>);
+
+}
+
+/** "6 to 24 September"; the year only where it is not this one. */
+function dates(a: string, b: string): string {
+  const y = String(new Date().getFullYear());
+  const day = (s: string) => Number(s.slice(8, 10));
+  const yr = (s: string) => (s.slice(0, 4) === y ? '' : ` ${s.slice(0, 4)}`);
+  const same = a.slice(0, 4) === b.slice(0, 4);
+  return `${day(a)}${a.slice(0, 7) === b.slice(0, 7) ? '' : ` ${monthOf(a)}${same ? '' : yr(a)}`} to ${day(b)} ${monthOf(b)}${yr(b)}`;
+}
+
+const LEAD: [string, string][] = [['0-1 days', '0 to 1 day'], ['2-7 days', '2 to 7 days'], ['8-14 days', '8 to 14 days'], ['15-30 days', '15 to 30 days'], ['31-60 days', '31 to 60 days'], ['60+ days', 'Over 60 days']];
+const TIMES: [string, number, number][] = [['Morning', 6, 12], ['Afternoon', 12, 18], ['Evening', 18, 24], ['Night', 0, 6]];
+
+function Occupancy(props: Props) {
+  const { d, period, houses, propertyId } = props;
+  const c = d.display_currency;
+  const s = d.summary;
+  const old = d.prior_summary;
+  const months = monthsIn(period);
+  const taken = new Map(d.occupancy_timeline.map((o) => [`${o.property_id} ${o.month}`, o.occupancy_rate]));
+  const shown = houses.filter((h) => !propertyId || h.id === propertyId);
+  const lead = new Map(d.lead_time_distribution.map((l) => [l.bucket, l]));
+  const los = new Map(d.los_distribution.map((l) => [l.nights, l.count]));
+  const stays = ['1', '2', '3', '4', '5', '6', '7+'].map((k) => ({ k, n: los.get(k) || 0 }));
+  const most = Math.max(1, ...stays.map((x) => x.n));
+  const slot = 326 / stays.length;
+  const w = Math.min(34.8, slot * 0.64);
+  const inOn = new Map(d.dow_stats.map((x) => [x.day, x.bookings_starting]));
+  const outOn = new Map(d.checkout_dow_stats.map((x) => [x.day, x.count]));
+  const times = TIMES.map(([name, a, b]) => ({ name, n: d.hour_distribution.filter((h) => h.hour >= a && h.hour < b).reduce((t, h) => t + h.count, 0) }));
+  const average = d.revenue_by_property.filter((h) => h.bookings).map((h) => `${shortHouse(h.property, houses)} ${one(h.nights / h.bookings)}`);
+  const shade = (n: number) => (n >= 75 ? 'bg-[#3A6EA5] text-white' : n >= 50 ? 'bg-[#D6E4F1] text-[#222222]' : 'bg-[#F0F4F8] text-[#222222]');
+  const cols = { gridTemplateColumns: `40px repeat(${months.length}, minmax(22px, 1fr))` };
+  return (
+    <>
+      <Group title="Occupancy and price">
+        <Stats items={[{ value: `${fullOf(props).pct}%`, label: 'nights booked' }, { value: cash(s.avg_adr, c), label: 'average night' }, { value: one(s.avg_los), label: 'nights a stay' }]} />
+        {old && old.total_bookings > 0 && <Row title={/^\d{4}$/.test(period.id) ? 'Last year' : 'The year before'} lines={[`${old.avg_occupancy}% booked, ${cash(old.avg_adr, c)} a night, ${one(old.avg_los)} nights a stay`]} />}
+      </Group>
+
+      <Group title="How full, month by month">
+        <div className="px-4 py-3.5 overflow-x-auto">
+          <div className="grid gap-0.5 text-[11px] text-[#666666] text-center" style={cols}><span />{months.map((m) => <span key={m} title={monthOf(m)}>{monthOf(m)[0]}</span>)}</div>
+          {shown.map((h) =>
+          <div key={h.id} className="grid gap-0.5 items-center mt-[3px] text-[13px] text-[#222222]" style={cols}>
+              <span className="truncate" title={h.name}>{shortHouse(h.name, houses)}</span>
+              {months.map((m) => { const n = taken.get(`${h.id} ${m}`) || 0; return <span key={m} title={`${monthOf(m)}: ${n}%`} className={`h-8 rounded-[4px] flex items-center justify-center text-[10px] font-semibold tabular-nums ${shade(n)}`}>{n}</span>; })}
+            </div>
+          )}
+          <p className="text-[12px] text-[#666666] mt-2">% of nights taken</p>
+        </div>
+      </Group>
+
+      <Group title="How early guests book" right="Average night" note={`On average ${count(s.avg_lead_time, 'day')} before they arrive.`}>
+        <Table cols="1.4fr 1fr 1fr" head={['Before arrival', 'Bookings', 'A night']} rows={LEAD.map(([k, name]) => {
+          const l = lead.get(k);
+          return { key: k, cells: [name, l?.count || 0, l?.avg_ppn ? cash(l.avg_ppn, c) : '–'] };
+        })} />
+      </Group>
+
+      <Group title="How long they stay">
+        <div className="px-4 py-3.5">
+          <svg role="img" aria-label={`Bookings by nights stayed: ${stays.map((x) => `${x.k} ${x.k === '1' ? 'night' : 'nights'} ${x.n}`).join(', ')}`} width="100%" viewBox="0 0 326 112" className="block max-w-[420px]">
+            <path d="M0 90.5H326" stroke="#D5D5D5" strokeWidth="1" />
+            {stays.map((x, i) =>
+            <g key={x.k}>
+                <title>{`${x.k} ${x.k === '1' ? 'night' : 'nights'}: ${count(x.n, 'booking')}`}</title>
+                <rect x={slot * i} y="0" width={slot} height="112" fill="transparent" />
+                <rect x={slot * (i + 0.5) - w / 2} y={90 - (84 * x.n) / most} width={w} height={(84 * x.n) / most} fill={BLUE} />
+                <text x={slot * (i + 0.5)} y="106" textAnchor="middle" fontSize="11" fill="#5F5F5F">{x.k}</text>
+              </g>
+            )}
+          </svg>
+          <p className="mt-2 text-[12px] leading-[17px] text-[#666666]">Bookings by nights stayed. On average: {average.join(', ')}.</p>
+        </div>
+      </Group>
+
+      <Group title="Arrival and departure days">
+        <Table cols="1fr repeat(7, minmax(0, 1fr))" head={['', ...WEEK.map((x) => DAY[x].slice(0, 3))]} rows={[
+        { key: 'in', cells: ['In', ...WEEK.map((x) => inOn.get(x) || 0)] },
+        { key: 'out', cells: ['Out', ...WEEK.map((x) => outOn.get(x) || 0)] }]} />
+      </Group>
+
+      {times.some((t) => t.n > 0) && <Group title="When they book"><Bars rows={times} /></Group>}
+    </>);
+
+}
+
+const SHORT: Record<string, string> = { GB: 'UK', US: 'USA', AE: 'UAE' };
+const LONG: Record<string, string> = { 'United Kingdom': 'UK', 'United States': 'USA', 'United States of America': 'USA', 'United Arab Emirates': 'UAE' };
+/** Channels send "ZA", "za" or "South Africa": one name for each. */
+function named(raw: string, type: 'region' | 'language'): string {
+  const v = raw.trim();
+  if (type === 'region' && SHORT[v.toUpperCase()]) return SHORT[v.toUpperCase()];
+  if (LONG[v]) return LONG[v];
+  if (!/^[a-z]{2}(-[a-z]{2})?$/i.test(v)) return v[0].toUpperCase() + v.slice(1);
+  try {
+    return new Intl.DisplayNames(['en'], { type }).of(type === 'region' ? v.toUpperCase() : v.slice(0, 2).toLowerCase()) || v;
+  } catch { return v; }
+}
+
+function TopBars({ title, items, known, all, top }: { title: string; items: { name: string; n: number }[]; known: number; all: number; top: number }) {
+  const [open, setOpen] = useState(false);
+  if (!items.length) return null;
+  const sum = new Map<string, number>();
+  for (const i of items) sum.set(i.name, (sum.get(i.name) || 0) + i.n);
+  const rows = [...sum].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n);
+  const few = rows.length <= top + 1 || open ? rows : rows.slice(0, top);
+  const others = known - few.reduce((s, r) => s + r.n, 0);
+  return (
+    <>
+      <Group title={title} right={known < all ? `Known for ${known}` : undefined}>
+        <Bars rows={others > 0 ? [...few, { name: 'Others', n: others }] : few} />
+      </Group>
+      {few.length < rows.length && <button type="button" onClick={() => setOpen(true)} className={`${BTN} -mt-2 mb-[22px]`}>Show all</button>}
+    </>);
+
+}
+
+function Guests({ d }: Props) {
+  const c = d.display_currency;
+  const g = d.guest_demographics;
+  const all = d.summary.total_bookings;
+  const channels = d.channel_stats.map((x) => ({ ...x, count: x.bookings + x.price_unknown })).sort((a, b) => b.count - a.count);
+  const lost = d.cancellations_by_channel.filter((x) => x.cancelled > 0).sort((a, b) => b.total - a.total);
+  const directLong = d.long_stays.some((s) => s.channel === 'Direct');
+  return (
+    <>
+      <TopBars title="Where guests come from" top={4} all={all} known={g.countries_known} items={g.top_countries.map((x) => ({ name: named(x.country, 'region'), n: x.count }))} />
+      <TopBars title="Language" top={2} all={all} known={g.languages_known} items={g.top_languages.map((x) => ({ name: named(x.language, 'language'), n: x.count }))} />
+      <Group title="Channels" note={directLong ? 'Direct includes the long stays, so its price a night is lower.' : undefined}>
+        <Table cols="1.3fr .9fr 1.1fr .9fr" head={['', 'Bookings', 'Income', 'A night']} rows={channels.map((x) => ({
+          key: x.channel,
+          cells: [channelName(x.channel), x.count, x.bookings ? cash(x.revenue, c) : 'Unknown', x.bookings ? cash(x.adr, c) : '–'],
+          more: `${share(x.count, all)}% of bookings.${x.bookings ? ` ${one(x.avg_los)} nights a stay, booked ${count(x.avg_lead_time, 'day')} ahead on average.` : ''}${x.price_unknown ? ` ${count(x.price_unknown, 'booking')} without a price in Smoobu.` : ''}`,
+        }))} />
+      </Group>
+      {lost.length > 0 &&
+      <Group title="Cancelled">
+          <Table cols="1.4fr 1fr 1fr" head={['', 'Cancelled', 'Share']} rows={lost.map((x) => ({ key: x.channel, cells: [channelName(x.channel), `${x.cancelled} of ${x.total}`, `${x.rate}%`] }))} />
+        </Group>
+      }
+    </>);
 
 }

@@ -8,6 +8,8 @@ import { DashboardPage } from './components/DashboardPage';
 import { BusinessPage } from './components/BusinessPage';
 import { SettingsPage } from './components/SettingsPage';
 import { AnalyticsPage } from './components/AnalyticsPage';
+import { PeriodChoice } from './components/PeriodChoice';
+import { ReviewsPage } from './components/ReviewsPage';
 import { LoginPage } from './components/LoginPage';
 import { InvitePage } from './components/InvitePage';
 import { CleanerDashboard } from './components/CleanerDashboard';
@@ -45,6 +47,7 @@ const TAB_PATHS: Record<string, string> = {
   messages: '/messages',
   cleaners: '/cleaners',
   analytics: '/analytics',
+  reviews: '/reviews',
   properties: '/properties',
   users: '/users',
   smoobu: '/smoobu',
@@ -112,14 +115,14 @@ import { loadDashboardData, setPropertyFilter, setOnDataChanged, lastSyncedAt } 
 import { setUnauthorizedHandler } from './data/session';
 import { AddToHomeScreen } from './components/AddToHomeScreen';
 import { relativeTime } from './data/time';
-import { loadAnalyticsData } from './data/analytics';
+import { Period, year } from './data/analytics';
 // A device re-asserts its push subscription on every load — see that
 // module for the silence this ends.
 import { resyncPush } from './data/push';
 
 // Tabs that scope their content to a single property. The Calendar has its
 // own property picker in CalendarHeader; More has nothing to scope.
-const SHOWS_PROPERTY_FILTER = new Set(['home', 'calendar', 'analytics', 'messages', 'business', 'money', 'todo']);
+const SHOWS_PROPERTY_FILTER = new Set(['home', 'calendar', 'analytics', 'reviews', 'messages', 'business', 'money', 'todo']);
 
 /**
  * The window the cleaning picture is loaded over.
@@ -157,7 +160,7 @@ export function App() {
     });
     return () => setUnauthorizedHandler(null);
   }, []);
-  const [resultsTab, setResultsTab] = useState('overview');
+  const [period, setPeriod] = useState<Period>(() => year(new Date().getFullYear()));
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [syncFailed, setSyncFailed] = useState(false);
   // /invite/<token> — read once at mount, before anything else decides
@@ -262,7 +265,7 @@ export function App() {
 
   // Load API data once authenticated
   const loadData = useCallback(async () => {
-    await Promise.all([loadCalendarData(), loadDashboardData(), loadAnalyticsData()]);
+    await Promise.all([loadCalendarData(), loadDashboardData()]);
     /**
      * Default to the first property, and only while there is no choice.
      *
@@ -430,6 +433,8 @@ export function App() {
         return 'Cleaners';
       case 'analytics':
         return 'Analytics';
+      case 'reviews':
+        return 'Reviews';
       case 'properties':
         return 'Properties';
       case 'users':
@@ -515,6 +520,15 @@ export function App() {
     selected: globalPropertyFilter,
     onChange: (id: number) => { setGlobalPropertyFilter(id); setPropertyFilter(id); setRatesProperty(0); },
   } : undefined;
+  // Analytics picks the house and the time together, in one place.
+  const thisYear = new Date().getFullYear();
+  const booked = bookings.map((b) => b.checkIn.getFullYear());
+  const periodChoice = activeTab === 'analytics' ?
+  <PeriodChoice
+    houses={properties} house={globalPropertyFilter} onHouse={(id) => propertyChoice?.onChange(id)}
+    period={period} onPeriod={setPeriod}
+    years={[thisYear + 1, ...Array.from({ length: 6 }, (_, i) => thisYear - i)].filter((y) => y === thisYear || booked.includes(y))} /> :
+  undefined;
   const parent = PARENT[activeTab];
   const back = parent ? {
     label: parent === 'settings' ? 'Settings' : parent === 'rates' ? 'Pricing' : parent === 'peers' ? 'Competitors' : SECTIONS.find((s) => s.id === parent)?.label || 'Back',
@@ -588,13 +602,14 @@ export function App() {
         onTabChange={setActiveTab}
         messagesBadge={messagesUnread}
         back={back}
-        propertyFilter={propertyChoice} />
+        propertyFilter={activeTab === 'analytics' ? undefined : propertyChoice} />
       <AppHeader
         {...headerButtons}
         title={getPageTitle()}
         back={back}
         // The calendar needs the height, and has this behind its own button.
-        propertyFilter={activeTab === 'calendar' ? undefined : propertyChoice}>
+        propertyFilter={activeTab === 'calendar' || activeTab === 'analytics' ? undefined : propertyChoice}>
+        {periodChoice}
         {activeTab === 'calendar' && calendarView === 'bookings' && <BookingsFilter view={bookingsView} onChange={setBookingsView} />}
       </AppHeader>
 
@@ -656,10 +671,16 @@ export function App() {
           propertyId={globalPropertyFilter}
           houses={properties}
           isAdmin={userRole === 'admin'}
-          onNavigate={(tab) => { setResultsTab('overview'); setActiveTab(tab); }}
-          onOpenReviews={() => { setResultsTab('reviews'); setActiveTab('analytics'); }} />
+          onNavigate={setActiveTab}
+          onOpenReviews={() => setActiveTab('reviews')} />
         }
-        {activeTab === 'analytics' && <AnalyticsPage propertyId={globalPropertyFilter} initialTab={resultsTab} />}
+        {activeTab === 'analytics' &&
+        <>
+            <div className="hidden lg:block mx-auto max-w-[560px] px-4 pt-[22px]">{periodChoice}</div>
+            <AnalyticsPage propertyId={globalPropertyFilter} period={period} houses={properties} />
+          </>
+        }
+        {activeTab === 'reviews' && <ReviewsPage propertyId={globalPropertyFilter} houses={properties} />}
         {activeTab === 'properties' &&
         <PropertiesPage
           onOpenRates={(id) => { setRatesProperty(id); setActiveTab('rates'); }} />
