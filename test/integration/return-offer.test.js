@@ -55,11 +55,18 @@ test('setting the offer makes one shared code and writes each house its own link
   assert.equal(body.offer.code.max_uses, 100);
   assert.deepEqual(body.failed, []);
 
-  // The lodge's placeholder existed and is updated; the loft's is created. The third house is left alone.
+  // The lodge's text placeholder existed and is updated; everything else is created. The third house is left alone.
   assert.equal(mock.calls.updateCustomPlaceholder.length, 1);
   assert.equal(mock.calls.updateCustomPlaceholder[0].id, 7);
-  assert.equal(mock.calls.createCustomPlaceholder.length, 1);
-  const made = mock.calls.createCustomPlaceholder[0];
+  assert.equal(mock.calls.createCustomPlaceholder.length, 5, 'the whole text for the loft, and the link and the code for both');
+  const made = mock.calls.createCustomPlaceholder.find((c) => c.key === 'return_offer');
+
+  // The link and the code are also there by themselves, for a template that words the offer itself.
+  const part = (key, apt) => mock.calls.createCustomPlaceholder.find((c) => c.key === key && c.foreignId === apt).defaultValue;
+  assert.equal(part('return_offer_link', LOFT_APT), `https://book.example.test/book/the-loft?code=${code}`);
+  assert.match(part('return_offer_link', LODGE_APT), /book\/hill-top-lodge\?code=/);
+  assert.equal(part('return_offer_code', LOFT_APT), code);
+  assert.deepEqual(body.parts, { link: '[return_offer_link]', code: '[return_offer_code]' });
   assert.deepEqual([made.key, made.type, made.foreignId], ['return_offer', 2, LOFT_APT]);
   assert.match(made.defaultValue, new RegExp(`https://book\\.example\\.test/book/the-loft\\?code=${code}`));
   assert.match(made.defaultValue, /Scarborough Loft/);
@@ -98,11 +105,12 @@ test('a text with no link or code, or a silly percentage, is refused before Smoo
 
 test('a house Smoobu refuses is named, and the other still gets the text', async () => {
   const { agent } = await setup();
-  mock.makeFail(Object.assign(new Error('boom'), { response: { status: 500 } }), 'createCustomPlaceholder');
+  // The lodge's text placeholder exists, so it is the one update; that is what Smoobu refuses here.
+  mock.makeFail(Object.assign(new Error('boom'), { response: { status: 500 } }), 'updateCustomPlaceholder');
   const { body } = await agent.post('/api/payment-links/return-offer').send({ percent: 10 }).expect(200);
-  assert.deepEqual(body.failed, ['Scarborough Loft']);
-  assert.equal(mock.calls.updateCustomPlaceholder.length, 1, 'the lodge was still written');
-  assert.deepEqual(body.houses.map((h) => [h.name, h.in_smoobu]), [['Hilltop Lodge', true], ['Scarborough Loft', false]]);
+  assert.deepEqual(body.failed, ['Hilltop Lodge']);
+  assert.ok(mock.calls.createCustomPlaceholder.some((c) => c.key === 'return_offer'), 'the loft was still written');
+  assert.deepEqual(body.houses.map((h) => [h.name, h.in_smoobu]), [['Hilltop Lodge', false], ['Scarborough Loft', true]]);
 });
 
 test('only an admin may read or set the offer', async () => {

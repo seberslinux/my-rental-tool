@@ -15,6 +15,11 @@
  * apartment's placeholder is the same for every guest of that house. It
  * can be replaced at any time; the old one then stops working.
  *
+ * Smoobu drops line breaks inside a placeholder, so `return_offer` can
+ * only ever be one paragraph. For a message worded and laid out in the
+ * Smoobu template itself, the link and the code are also written as
+ * their own placeholders, `return_offer_link` and `return_offer_code`.
+ *
  * Nothing here sends a message. It only changes what Smoobu will insert.
  */
 
@@ -24,11 +29,13 @@ const smoobu = require('./smoobu');
 const { bookingBaseUrl } = require('../middleware/booking-host');
 
 const KEY = 'return_offer';
+const LINK_KEY = 'return_offer_link';
+const CODE_KEY = 'return_offer_code';
 const APARTMENT = 2;
 const MAX_USES = 100;
 const DAYS = 365;
 const MAX_TEXT = 1200;
-const DEFAULT_TEXT = 'If you would like to come back to {house}, book direct with us and take {percent}% off your next stay: {link} (the link applies your code {code} for you).';
+const DEFAULT_TEXT = 'If you would like to come back to {house}, book directly with us and take {percent}% off your next stay: {link} (the link applies your code {code} for you).';
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 
 /**
@@ -74,6 +81,7 @@ async function current(propertyIds = null) {
   return {
     key: KEY,
     placeholder: `[${KEY}]`,
+    parts: { link: `[${LINK_KEY}]`, code: `[${CODE_KEY}]` },
     default_text: DEFAULT_TEXT,
     offer: row ? {
       percent: row.percent, text, updated_at: row.updated_at,
@@ -118,15 +126,23 @@ async function apply({ percent, text, newCode = false, userId = null, apiKey }) 
   const existing = await smoobu.getCustomPlaceholders(apiKey);
   const applied = {};
   for (const h of list) {
-    const value = render(body, { percent: pct, code: code.code, link: linkFor(h.slug, code.code), house: h.name });
-    const ph = existing.find((p) => p.key === KEY && Number(p.type) === APARTMENT && Number(p.foreignId) === Number(h.smoobu_id));
-    try {
-      if (ph) await smoobu.updateCustomPlaceholder(Number(ph.id), { key: KEY, defaultValue: value, type: APARTMENT, foreignId: Number(h.smoobu_id) }, apiKey);
-      else await smoobu.createCustomPlaceholder({ key: KEY, defaultValue: value, type: APARTMENT, foreignId: Number(h.smoobu_id) }, apiKey);
-      applied[h.id] = { ok: true };
-    } catch (err) {
-      console.error('Return offer: Smoobu refused', h.name, '—', err.response?.status || '', err.message);
-      applied[h.id] = { ok: false };
+    const link = linkFor(h.slug, code.code);
+    const values = [
+      [KEY, render(body, { percent: pct, code: code.code, link, house: h.name })],
+      [LINK_KEY, link],
+      [CODE_KEY, code.code],
+    ];
+    applied[h.id] = { ok: true };
+    for (const [key, value] of values) {
+      const ph = existing.find((p) => p.key === key && Number(p.type) === APARTMENT && Number(p.foreignId) === Number(h.smoobu_id));
+      const data = { key, defaultValue: value, type: APARTMENT, foreignId: Number(h.smoobu_id) };
+      try {
+        if (ph) await smoobu.updateCustomPlaceholder(Number(ph.id), data, apiKey);
+        else await smoobu.createCustomPlaceholder(data, apiKey);
+      } catch (err) {
+        console.error('Return offer: Smoobu refused', key, 'for', h.name, '—', err.response?.status || '', err.message);
+        applied[h.id] = { ok: false };
+      }
     }
   }
 
