@@ -947,6 +947,7 @@ router.put('/:id', async (req, res) => {
 
 // GET /api/properties/:id/users — list users with access
 router.get('/:id/users', async (req, res) => {
+  if (denyIfOutOfScope(req, res, req.params.id)) return;
   try {
     const rows = await getAll(
       `SELECT up.user_id, up.role, u.name, u.email
@@ -1043,6 +1044,15 @@ router.post('/:id/mark-clean', requireRole('admin', 'property_manager'), async (
  * Assignment walks this list. Everybody sits at 0 until somebody says
  * otherwise, which is the arbitrary order it had before.
  */
+router.get('/:id/cleaner-order', requireRole('admin', 'property_manager'), async (req, res) => {
+  if (denyIfOutOfScope(req, res, req.params.id)) return;
+  // The same order assignment uses, so the screen shows what will happen.
+  res.json(await getAll(
+    `SELECT c.id, c.name FROM cleaners c JOIN cleaner_properties cp ON cp.cleaner_id = c.id
+      WHERE cp.property_id = $1 ORDER BY cp.priority ASC, c.name ASC`, [req.params.id]
+  ));
+});
+
 router.put('/:id/cleaner-order', requireRole('admin', 'property_manager'), async (req, res) => {
   if (denyIfOutOfScope(req, res, req.params.id)) return;
   const order = Array.isArray(req.body.cleaner_ids) ? req.body.cleaner_ids : null;

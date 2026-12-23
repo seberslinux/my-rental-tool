@@ -24,12 +24,16 @@ export const months = () => {
   return Array.from({ length: 14 }, (_, i) => new Date(Date.UTC(y, m - i, 1)).toISOString().slice(0, 7));
 };
 
-export function MoneyCosts({ propertyId = 0, houses, isAdmin }: { propertyId?: number; houses: House[]; isAdmin: boolean }) {
+export function MoneyCosts({ propertyId = 0, houses, isAdmin, monthlyFor }: {
+  propertyId?: number; houses: House[]; isAdmin: boolean;
+  /** Opened from a house, to change its monthly costs. */
+  monthlyFor?: number;
+}) {
   const [month, setMonth] = useState(today().slice(0, 7));
   const { data, failed, load } = useLoad<Costs>(`/api/money/costs?month=${month}${propertyId ? `&property_id=${propertyId}` : ''}`);
   const money = useMoney(propertyId);
   const [open, setOpen] = useState('');
-  const [form, setForm] = useState<'' | 'cost' | 'monthly'>('');
+  const [form, setForm] = useState<'' | 'cost' | 'monthly'>(monthlyFor ? 'monthly' : '');
   const [asking, setAsking] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -46,7 +50,7 @@ export function MoneyCosts({ propertyId = 0, houses, isAdmin }: { propertyId?: n
     setDone(said); load();
     return true;
   };
-  const start = propertyId || houses[0]?.id || 0;
+  const start = monthlyFor || propertyId || houses[0]?.id || 0;
   const show = (f: 'cost' | 'monthly') => { setForm(form === f ? '' : f); setError(''); setDone(''); };
   return (
     <div className={PAGE}>
@@ -85,8 +89,8 @@ export function MoneyCosts({ propertyId = 0, houses, isAdmin }: { propertyId?: n
       <Said error={error} done={done} />
       {form === 'cost' && <CostForm houses={houses} start={start} busy={busy} month={month} onClose={() => setForm('')}
       onSave={async (b) => { if (await act('/api/money/costs', 'POST', b, 'Added.')) { setForm(''); if (b.date.slice(0, 7) !== month) setMonth(b.date.slice(0, 7)); } }} />}
-      {form === 'monthly' && <Monthly rows={data.monthly} cur={cur} houses={houses} start={start} busy={busy}
-      onSave={(b) => act('/api/money/costs/monthly', 'PUT', b, 'Saved.')} onRemove={(id) => act(`/api/money/costs/monthly/${id}`, 'DELETE', undefined, 'Removed.')} />}
+      {form === 'monthly' && <div id="monthly-costs" className="scroll-mt-4"><Monthly rows={data.monthly} cur={cur} houses={houses} start={start} busy={busy}
+      onSave={(b) => act('/api/money/costs/monthly', 'PUT', b, 'Saved.')} onRemove={(id) => act(`/api/money/costs/monthly/${id}`, 'DELETE', undefined, 'Removed.')} /></div>}
 
       {money.data && <div id="rules" className="scroll-mt-4"><Rules rules={money.data.rules} canChange={isAdmin} onSaved={money.load} /></div>}
     </div>);

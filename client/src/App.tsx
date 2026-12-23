@@ -181,6 +181,8 @@ export function App() {
   });
   const [userRole, setUserRole] = useState<string>('');
   // Nights picked on the calendar, for a payment link.
+  // The house whose monthly costs are being changed from its own page.
+  const [costsFor, setCostsFor] = useState(0);
   const [linkFor, setLinkFor] = useState<{ propertyId: number; from: string; to: string } | null>(null);
   const [pickedDay, setPickedDay] = useState<string | null>(null);
   // Set when the day sheet was opened from a bar, which already says
@@ -460,6 +462,7 @@ export function App() {
 
   // Those dates are for the visit they were picked for, not the next one.
   useEffect(() => { if (activeTab !== 'direct-new') setLinkFor(null); }, [activeTab]);
+  useEffect(() => { if (activeTab !== 'money-costs') setCostsFor(0); }, [activeTab]);
 
   const getPageTitle = () => {
     switch (activeTab) {
@@ -740,7 +743,10 @@ export function App() {
         {activeTab === 'reviews' && <ReviewsPage propertyId={globalPropertyFilter} houses={properties} />}
         {activeTab === 'properties' &&
         <PropertiesPage
-          onOpenRates={(id) => { setRatesProperty(id); setActiveTab('rates'); }} />
+          isAdmin={userRole === 'admin'}
+          onOpenFees={(id) => { setRatesProperty(id); setActiveTab('rates-fees'); }}
+          onEditCosts={(id) => { setCostsFor(id); goTo('money-costs', 'monthly-costs'); }}
+          onChanged={loadCalendarData} />
         }
         {activeTab === 'users' && <UsersPage />}
         {activeTab === 'todo' && <TodoPage propertyId={globalPropertyFilter} houses={properties} />}
@@ -760,7 +766,7 @@ export function App() {
         <PeersPage house={pricingHouse} section={activeTab as PeersSection} isAdmin={userRole === 'admin'} onNavigate={goTo} />
         }
         {activeTab === 'money' && <MoneyPage propertyId={globalPropertyFilter} onOpen={goTo} />}
-        {activeTab === 'money-costs' && <MoneyCosts propertyId={globalPropertyFilter} houses={properties} isAdmin={userRole === 'admin'} />}
+        {activeTab === 'money-costs' && <MoneyCosts propertyId={globalPropertyFilter} houses={properties} isAdmin={userRole === 'admin'} monthlyFor={costsFor || undefined} />}
         {activeTab === 'website' && <WebsitePage />}
         {activeTab === 'direct' && <DirectBookingPage isAdmin={userRole === 'admin'} onOpen={goTo} />}
         {activeTab === 'direct-new' && <DirectNew houses={properties} start={linkFor || { propertyId: globalPropertyFilter }} />}
