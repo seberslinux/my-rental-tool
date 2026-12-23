@@ -719,9 +719,9 @@ router.post('/jobs/assign', async (req, res) => {
   // What is already on that property that day, so this does not quietly
   // become the second copy of it.
   const existing = await getAll(
-    `SELECT id, cleaner_id, status FROM cleaning_jobs
-      WHERE property_id = $1 AND cleaning_date = $2
-        AND status NOT IN ('declined', 'cancelled')`,
+    `SELECT j.id, j.cleaner_id, j.status, c.name FROM cleaning_jobs j LEFT JOIN cleaners c ON c.id = j.cleaner_id
+      WHERE j.property_id = $1 AND j.cleaning_date = $2
+        AND j.status NOT IN ('declined', 'cancelled')`,
     [property_id, cleaning_date]
   );
 
@@ -741,6 +741,17 @@ router.post('/jobs/assign', async (req, res) => {
   // fill. Filling it beats creating a second row beside it and leaving
   // the empty one behind looking like more work than there is.
   const orphan = existing.find((j) => j.cleaner_id === null);
+
+  // Somebody else is coming and nothing is open. Two people at one house
+  // are both paid, so that has to be meant: say who it is, and send
+  // nothing until the answer comes back with `second`.
+  const coming = existing.filter((j) => j.cleaner_id !== null && ['pending', 'confirmed', 'in_progress'].includes(j.status));
+  if (coming.length > 0 && !orphan && req.body.second !== true) {
+    return res.status(409).json({
+      error: `${coming.map((j) => j.name).join(' and ')} already ${coming.length > 1 ? 'have' : 'has'} this clean`,
+      coming: coming.map((j) => ({ job_id: j.id, name: j.name, can_change: j.status !== 'in_progress' })),
+    });
+  }
 
   const result = orphan ?
   await run(
@@ -808,6 +819,8 @@ router.post('/jobs/assign', async (req, res) => {
 router.put('/jobs/:jobId/cleaner', async (req, res) => {
   const cleanerId = Number(req.body && req.body.cleaner_id);
   if (!Number.isInteger(cleanerId) || cleanerId <= 0) return res.status(400).json({ error: 'Choose a cleaner' });
+  // Something to tell the new person; without it the clean keeps its note.
+  const newNote = String(req.body.note || '').trim() || null;
   const job = await getOne(
     `SELECT j.*, p.name AS property_name, p.address FROM cleaning_jobs j JOIN properties p ON p.id = j.property_id WHERE j.id = $1`,
     [req.params.jobId]
@@ -820,9 +833,9 @@ router.put('/jobs/:jobId/cleaner', async (req, res) => {
 
   try {
     const moved = await run(
-      `UPDATE cleaning_jobs SET cleaner_id = $1, status = 'pending'
+      `UPDATE cleaning_jobs SET cleaner_id = $1, status = 'pending', note = COALESCE($3, note)
         WHERE id = $2 AND started_at IS NULL AND completed_at IS NULL AND status IN ('pending', 'confirmed')`,
-      [cleanerId, job.id]
+      [cleanerId, job.id, newNote]
     );
     if (moved.rowCount === 0) return res.status(409).json({ error: 'That clean has already started or is over' });
   } catch (err) {
@@ -845,7 +858,7 @@ router.put('/jobs/:jobId/cleaner', async (req, res) => {
     title: free ? `Clean ${job.property_name} — ${prettyDate(day)}` : `Can you cover ${job.property_name} on ${prettyDate(day)}?`,
     body: [
       free ? '' : 'You are marked as not available that day, so this is a request — decline it if you cannot.',
-      `${job.start_time}–${job.end_time}.`, job.note || '', job.address || '',
+      `${job.start_time}–${job.end_time}.`, newNote || job.note || '', job.address || '',
     ].filter(Boolean).join(' '),
   });
   res.json({ id: job.id, cleaner_id: cleanerId });

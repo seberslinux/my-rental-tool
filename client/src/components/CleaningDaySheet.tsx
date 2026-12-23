@@ -210,6 +210,8 @@ export function CleaningDaySheet({
         cleaning_date: date,
         reason: effectiveReason,
         note,
+        // This sheet shows who is coming, so a second person is meant.
+        second: true,
       }),
     });
     setBusy(null);

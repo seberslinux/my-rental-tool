@@ -38,6 +38,39 @@ test('changing the cleaner moves the clean, and tells them both', async () => {
   assert.deepEqual(told, [{ cleaner_id: ann.id, event: 'job_cancelled' }, { cleaner_id: bea.id, event: 'job_assigned' }]);
 });
 
+test('a second cleaner is sent only when that is meant', async () => {
+  const { agent, property, ann, bea } = await setup();
+  const ask = (more = {}) => agent.post('/api/cleaners/jobs/assign').send({ cleaner_id: bea.id, property_id: property.id, cleaning_date: inDays(3), ...more });
+  const count = async () => (await pool.query('SELECT count(*)::int n FROM cleaning_jobs')).rows[0].n;
+  const id = await job(ann, property, inDays(3));
+
+  const res = await ask().expect(409);
+  assert.deepEqual(res.body.coming, [{ job_id: id, name: 'Ann', can_change: true }]);
+  assert.match(res.body.error, /Ann already has this clean/);
+  assert.equal(await count(), 1);
+  assert.equal((await pool.query('SELECT count(*)::int n FROM notifications')).rows[0].n, 0, 'nobody is told anything yet');
+
+  await ask({ second: true }).expect(201);
+  assert.equal(await count(), 2);
+
+  // Another day, a refusal and a finished clean leave the day open.
+  await job(ann, property, inDays(5), 'declined');
+  await ask({ cleaning_date: inDays(5) }).expect(201);
+  await job(ann, property, inDays(6), 'completed');
+  await ask({ cleaning_date: inDays(6) }).expect(201);
+});
+
+test('a note given with a change of cleaner reaches the new one', async () => {
+  const { agent, property, ann, bea } = await setup();
+  const id = await job(ann, property, inDays(3));
+  const note = async () => (await pool.query('SELECT note FROM cleaning_jobs WHERE id = $1', [id])).rows[0].note;
+  await agent.put(`/api/cleaners/jobs/${id}/cleaner`).send({ cleaner_id: bea.id, note: 'Key is with Tom' }).expect(200);
+  assert.equal(await note(), 'Key is with Tom');
+  assert.match((await pool.query('SELECT body FROM notifications WHERE cleaner_id = $1', [bea.id])).rows[0].body, /Key is with Tom/);
+  await agent.put(`/api/cleaners/jobs/${id}/cleaner`).send({ cleaner_id: ann.id }).expect(200);
+  assert.equal(await note(), 'Key is with Tom', 'kept when nothing new is said');
+});
+
 test('a clean that is over, taken or not theirs cannot be changed', async () => {
   const { agent, property, ann, bea } = await setup();
   const put = (id, cleaner_id, who = agent) => who.put(`/api/cleaners/jobs/${id}/cleaner`).send({ cleaner_id });

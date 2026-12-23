@@ -568,7 +568,7 @@ test('a job with nobody on it is filled rather than duplicated', async () => {
   assert.equal(rows[0].cleaner_id, cleaner.id);
 });
 
-test('a second, different cleaner on the same day is still allowed', async () => {
+test('a second, different cleaner on the same day is still allowed, when it is meant', async () => {
   // Two people on one property in a day is a real thing — a big turnover,
   // or a preparation after a clean. Only the exact repeat is a mistake.
   await resetDb();
@@ -583,7 +583,7 @@ test('a second, different cleaner on the same day is still allowed', async () =>
     cleaner_id: one.id, property_id: property.id, cleaning_date: soon(),
   }).expect(201);
   await agent.post('/api/cleaners/jobs/assign').send({
-    cleaner_id: two.id, property_id: property.id, cleaning_date: soon(), reason: 'checkin',
+    cleaner_id: two.id, property_id: property.id, cleaning_date: soon(), reason: 'checkin', second: true,
   }).expect(201);
 
   const { rows } = await pool.query(
