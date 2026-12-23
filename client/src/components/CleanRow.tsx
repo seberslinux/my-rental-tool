@@ -42,7 +42,8 @@ export function CleanRow({ title, date, propertyId, reason, job, more, whatsApp,
 
 }
 
-function Choose({ date, propertyId, reason, job, onDone }: {
+/** Who can take a clean: swaps the person when it has one, fills it when not. */
+export function Choose({ date, propertyId, reason, job, onDone }: {
   date: string; propertyId: number; reason: string; job?: CleanJob | null; onDone: () => Promise<void>;
 }) {
   const { data, failed, load } = useLoad<{ days: Record<string, CleaningDay> }>(`/api/cleaners/calendar?from=${date}&to=${date}`);

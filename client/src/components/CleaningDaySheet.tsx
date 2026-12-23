@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X, Check, AlertCircle, UserPlus } from 'lucide-react';
+import { Choose } from './CleanRow';
 import { CleaningDay, properties as allProperties, getRate, formatRate, holidayOn, schoolHolidaysOn } from '../data/properties';
 
 /**
@@ -114,6 +115,9 @@ export function CleaningDaySheet({
   };
   const [note, setNote] = useState('');
   const [propId, setPropId] = useState(propertyId);
+  /** The clean whose cleaner is being changed, and whether a second one is wanted. */
+  const [changing, setChanging] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
 
   const allJobs = (day?.jobs || []).filter((j) => j.property_id === propId);
   // A job with nobody on it is not a booking, it is a gap. Listing it
@@ -126,6 +130,8 @@ export function CleaningDaySheet({
   const doneJobs = allJobs.filter((j) => j.cleaner_name && j.done);
   const unstaffed = allJobs.filter((j) => !j.cleaner_name);
   const unmet = (day?.unmet || []).filter((u) => u.property_id === propId);
+  /** Somebody is coming and nothing is left open, so sending is an extra. */
+  const covered = jobs.length > 0 && unstaffed.length === 0 && unmet.length === 0;
   // Whoever is already down for this property that day is not somebody
   // you can send: that choice is made. Offering them again produced the
   // same person twice on one day — which is a mis-tap, not a second pair
@@ -405,7 +411,7 @@ export function CleaningDaySheet({
         {!lockProperty && allProperties.length > 1 &&
         <select
           value={propId}
-          onChange={(e) => setPropId(Number(e.target.value))}
+          onChange={(e) => { setPropId(Number(e.target.value)); setChanging(null); setAdding(false); }}
           className="mt-3 w-full px-3 py-2 border border-[#DDDDDD] rounded-[8px] text-[14px] bg-white">
             {allProperties.map((p) =>
           <option key={p.id} value={p.id}>{p.name}</option>
@@ -438,7 +444,8 @@ export function CleaningDaySheet({
               Coming that day
             </p>
             {jobs.map((j) =>
-          <div key={j.id} className="flex items-start gap-2 py-2 border-b border-[#F0F0F0] last:border-0">
+          <div key={j.id} className="py-2 border-b border-[#F0F0F0] last:border-0">
+                <div className="flex items-start gap-2">
                 {/* The icon is about whether there is a problem, and
                     nothing else. A tick beside the word "Pending" read as
                     "confirmed" — two different facts wearing one mark. */}
@@ -469,6 +476,23 @@ export function CleaningDaySheet({
                 j.status === 'completed' ? 'Done' : j.status}
                   </p>
                 </div>
+                {!j.started &&
+            <button
+              aria-expanded={changing === j.id}
+              onClick={() => setChanging(changing === j.id ? null : j.id)}
+              className="ml-auto shrink-0 px-3 py-2 rounded-[8px] border border-[#DDDDDD] text-[13px] font-semibold">
+                    {changing === j.id ? 'Cancel' : 'Change'}
+                  </button>
+            }
+                </div>
+                {/* Swaps the person. Sending somebody from the
+                    section below adds a second one. */}
+                {changing === j.id &&
+            <div className="mt-2">
+                    <Choose date={date} propertyId={propId} reason={j.reason || 'checkout'} job={j}
+              onDone={async () => { await onAvailabilityChanged?.(); setChanging(null); }} />
+                  </div>
+            }
               </div>
           )}
           </div>
@@ -494,11 +518,25 @@ export function CleaningDaySheet({
         }
 
         {/* Send somebody. Always offered — a day needs no booking to be
-            worth a visit. */}
+            worth a visit. Once somebody is coming it waits behind a
+            button: wanting a different person is far more common than
+            wanting two, and this adds a second. */}
         <div className="mt-5 pt-4 border-t border-[#F0F0F0]">
+          {covered && !adding ?
+          <button
+            onClick={() => { setAdding(true); setChanging(null); }}
+            className="text-[13px] font-semibold text-[#222222] underline underline-offset-2">
+              Send a second person too
+            </button> :
+          <>
           <p className="text-[12px] font-semibold uppercase tracking-wide text-[#717171] mb-2">
-            Send someone
+            {covered ? 'Send a second person' : 'Send someone'}
           </p>
+          {covered &&
+          <p className="text-[13px] text-[#717171] mb-2">
+              {jobs.map((j) => j.cleaner_name).join(' and ')} still {jobs.length > 1 ? 'come' : 'comes'} too. To swap instead, tap Change.
+            </p>
+          }
 
           <div className="flex flex-wrap gap-1.5">
             {REASONS.map((r) => {
@@ -561,6 +599,8 @@ export function CleaningDaySheet({
             'Everybody who cleans this property is already down for that day.' :
             'No cleaner is assigned to this property yet.'}
             </p>
+          }
+          </>
           }
 
           {/* Who can work the day, as opposed to who to send. Behind a
