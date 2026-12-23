@@ -19,8 +19,8 @@ const day = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { 
 const money = (amount, currency) => `${currency === 'ZAR' ? 'R' : `${currency} `}${Number(amount).toLocaleString('en-ZA', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 const baseUrl = (req) => (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
 
-function page(title, body) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+function page(title, body, lang = 'en') {
+  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>${esc(title)}</title>
 <style>
   :root { --ink:#222; --muted:#717171; --line:#EBEBEB; --bg:#F7F7F7; --card:#fff; --accent:#222; --ok:#008A05; --warn:#C13515; }

@@ -68,5 +68,12 @@ export const csvUrl = (propertyId: number) => `/api/analytics/export-csv?${query
 export interface Review {
   id: number; property_id: number; property_name: string; platform: string; guest_name: string;
   rating: number | null; comment: string; review_date: string; response: string;
+  /** '' leaves it to the website's own rule: the newest five-star ones. */
+  website: '' | 'show' | 'hide'; may_publish: boolean; has_website: boolean; on_website: boolean; in_todo: boolean;
+}
+/** What direct guests wrote and nobody has read yet, and the page where they write it. */
+export interface GuestReviews {
+  waiting: { id: number; property_id: number; property_name: string; name: string; rating: number; comment: string; may_publish: boolean; date: string }[];
+  base_url: string | null; pages: { property_id: number; name: string; path: string }[];
 }
 export const loadReviews = (propertyId: number) => apiGet<Review[]>(`/api/analytics/reviews?${query(propertyId)}`);

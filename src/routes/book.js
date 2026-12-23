@@ -14,6 +14,9 @@ const codes = require('../services/discount-codes');
 const { page, esc, baseUrl } = require('./pay');
 const reviews = require('../services/public-reviews');
 const analytics = require('../services/site-analytics');
+const guestReviews = require('../services/guest-reviews');
+const thanks = require('./thanks-page');
+const { getOne } = require('../db/database');
 
 /** The website's origins (WEBSITE_URL, with and without www), allowed to show the booking page. */
 function websiteOrigins() {
@@ -23,6 +26,11 @@ function websiteOrigins() {
     return [`${u.protocol}//${bare}`, `${u.protocol}//www.${bare}`];
   } catch { return []; }
 }
+
+/** The website's two typefaces, which it serves itself. */
+const websiteFonts = (web) => (web ? `
+  @font-face { font-family:"Figtree"; src:url("${web}/fonts/figtree-latin-wght-normal.woff2") format("woff2"); font-weight:300 700; font-display:swap }
+  @font-face { font-family:"Baskervville"; src:url("${web}/fonts/baskervville-latin-400-normal.woff2") format("woff2"); font-weight:400; font-display:swap }` : '');
 
 /**
  * The check-in and check-out the website's bar asked for, or null.
@@ -50,6 +58,10 @@ const router = express.Router();
 const reserveLimiter = disableRateLimits ? (req, res, next) => next() : rateLimit({
   windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false,
   message: { error: 'Too many attempts — please try again later, or contact us.' },
+});
+
+const reviewLimiter = disableRateLimits ? (req, res, next) => next() : rateLimit({
+  windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false, message: { error: 'later' },
 });
 
 const notFound = (res) => res.status(404).send(page('Not available', '<div class="card"><h1>Not available</h1><p class="muted">This property cannot be booked here at the moment. Please contact us.</p></div>'));
@@ -80,12 +92,9 @@ router.get('/:slug', async (req, res) => {
     // The page wears the website's look: its two typefaces (served by the
     // website, when one is configured), its ink, line and accent colours.
     const web = websiteOrigins()[0];
-    const fonts = web ? `
-  @font-face { font-family:"Figtree"; src:url("${web}/fonts/figtree-latin-wght-normal.woff2") format("woff2"); font-weight:300 700; font-display:swap }
-  @font-face { font-family:"Baskervville"; src:url("${web}/fonts/baskervville-latin-400-normal.woff2") format("woff2"); font-weight:400; font-display:swap }` : '';
     const options = (from, to, sel) => Array.from({ length: to - from + 1 }, (_, i) => from + i).map((n) => `<option${n === sel ? ' selected' : ''}>${n}</option>`).join('');
     res.send(page(`Book ${p.name}`, `
-<style>${fonts}
+<style>${websiteFonts(web)}
   :root { --ink:#1f2427; --muted:#5c6568; --line:#dcd7cd; --bg:#efece6; --accent:#66797a; --accent-d:#4f6162 }
   body { font-family:"Figtree",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; font-weight:300 }
   b, strong { font-weight:500 }
@@ -345,6 +354,33 @@ router.get('/:slug/reviews', async (req, res) => {
     if (!p) return res.status(404).json({ error: 'Not available' });
     res.set('Cache-Control', 'public, max-age=3600');
     res.json(await reviews.forWebsite(p.id, { limit: Number(req.query.limit) || 6 }));
+  } catch (err) { fail(res, err); }
+});
+
+// The page behind the thank-you message: write a review, recommend us.
+// It needs a house on the website, but not a payment account.
+const houseBySlug = (slug) => getOne('SELECT id, name, booking_slug FROM properties WHERE booking_slug = $1 AND public_booking', [slug]);
+
+router.get('/:slug/thanks', async (req, res) => {
+  try {
+    const house = await houseBySlug(req.params.slug);
+    res.set('Cache-Control', 'no-store');
+    if (!house) return res.status(404).send(page('Not available', '<div class="card"><h1>Not available</h1><p class="muted">Check the link you were sent, or contact us.</p></div>'));
+    const lang = ['en', 'de'].includes(req.query.lang) ? req.query.lang : req.acceptsLanguages('en', 'de') || 'en';
+    res.set('Content-Security-Policy', "frame-ancestors 'self'");
+    res.send(page(thanks.TEXT[lang].title, thanks.render(house, { lang, fonts: websiteFonts(websiteOrigins()[0]), bookingBase: baseUrl(req) }), lang));
+  } catch (err) {
+    console.error('thanks page:', err.message);
+    res.status(500).send(page('Something went wrong', '<div class="card"><h1>Something went wrong</h1><p class="muted">Please try again in a moment.</p></div>'));
+  }
+});
+
+router.post('/:slug/thanks', reviewLimiter, async (req, res) => {
+  try {
+    const house = await houseBySlug(req.params.slug);
+    if (!house) return res.status(404).json({ error: 'later' });
+    await guestReviews.submit(house, req.body || {});
+    res.status(201).json({ ok: true });
   } catch (err) { fail(res, err); }
 });
 

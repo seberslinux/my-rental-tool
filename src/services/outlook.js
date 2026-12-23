@@ -389,7 +389,7 @@ async function business(propertyIds, today = new Date().toISOString().slice(0, 1
 
   const lastYear = againstLastYear({ ...rows, today });
   const ended = endedLastYear({ lastYear, bookings: rows.bookings });
-  const [own, offer] = await Promise.all([
+  const [own, offer, unread] = await Promise.all([
     getAll(
       `SELECT DISTINCT ON (l.id) p.name AS property, ROUND(s.rating::numeric, 1)::float AS rating, s.reviews
          FROM peer_listing_snapshots s
@@ -400,6 +400,7 @@ async function business(propertyIds, today = new Date().toISOString().slice(0, 1
       [propertyIds]
     ).catch((err) => { console.error('Business: ratings failed —', err.message); return []; }),
     getAll('SELECT percent FROM return_offer WHERE id = 1').catch(() => []),
+    getAll('SELECT count(*)::int AS n FROM guest_reviews WHERE property_id = ANY($1)', [propertyIds]).catch(() => []),
   ]);
   return {
     today, currency,
@@ -413,6 +414,7 @@ async function business(propertyIds, today = new Date().toISOString().slice(0, 1
     // The house with the most reviews says the most.
     rating: own.sort((a, b) => b.reviews - a.reviews)[0] || null,
     offer_percent: offer[0] ? Number(offer[0].percent) : null,
+    reviews_waiting: unread[0] ? unread[0].n : 0,
   };
 }
 

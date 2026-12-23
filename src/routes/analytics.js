@@ -10,6 +10,9 @@ const { upsertBooking } = require('../services/booking-store');
 const { detectCurrency } = require('../services/currency-detect');
 const { bulkConvert, getDisplayCurrency } = require('../services/exchange-rates');
 const { scopeProperties, enforcePropertyScope, requireRole, denyIfOutOfScope } = require('../middleware/auth');
+const { bookingBaseUrl } = require('../middleware/booking-host');
+const publicReviews = require('../services/public-reviews');
+const guestReviews = require('../services/guest-reviews');
 const { getApiKeyForProperty, getApiKeyForUser } = require('../services/api-key-resolver');
 const {
   calcDeductions,
@@ -1051,7 +1054,51 @@ router.get('/reviews', async (req, res) => {
   }
   sql += ' ORDER BY r.review_date DESC';
   const reviews = await getAll(sql, params);
-  res.json(reviews);
+  // Which of them the website shows now, for the houses that are on it.
+  const houses = await getAll('SELECT id FROM properties WHERE public_booking AND booking_slug IS NOT NULL');
+  const wanted = houses.map((h) => h.id).filter((id) => reviews.some((r) => r.property_id === id));
+  const on = new Set((await Promise.all(wanted.map(publicReviews.onWebsite))).flat());
+  const added = new Set((await getAll('SELECT DISTINCT review_id FROM maintenance_issues WHERE review_id IS NOT NULL')).map((r) => r.review_id));
+  res.json(reviews.map((r) => ({ ...r, has_website: wanted.includes(r.property_id), on_website: on.has(r.id), in_todo: added.has(r.id) })));
+});
+
+/** Put a review on the website, or keep it off. */
+router.put('/reviews/:id/website', async (req, res) => {
+  const show = req.body && req.body.show;
+  if (typeof show !== 'boolean') return res.status(400).json({ error: 'Choose to show it or not' });
+  const review = await getOne('SELECT id, property_id, may_publish, comment FROM reviews WHERE id = $1', [Number(req.params.id) || 0]);
+  if (!review) return res.status(404).json({ error: 'Review not found' });
+  if (denyIfOutOfScope(req, res, review.property_id)) return;
+  if (show && !review.may_publish) return res.status(409).json({ error: 'This guest did not agree to show it on the website' });
+  if (show && !String(review.comment || '').trim()) return res.status(409).json({ error: 'This review has no words to show' });
+  await run('UPDATE reviews SET website = $1 WHERE id = $2', [show ? 'show' : 'hide', review.id]);
+  res.json({ id: review.id, show });
+});
+
+/** What direct guests wrote and nobody has read, and the page where they write it. */
+router.get('/guest-reviews', async (req, res) => {
+  const propIds = scopedPropertyIds(req);
+  const pages = await getAll(
+    `SELECT id AS property_id, name, booking_slug FROM properties
+      WHERE public_booking AND booking_slug IS NOT NULL AND ($1::int[] IS NULL OR id = ANY($1::int[])) ORDER BY name`, [propIds]
+  );
+  res.json({
+    waiting: await guestReviews.waiting(propIds),
+    base_url: bookingBaseUrl(),
+    pages: pages.map((p) => ({ property_id: p.property_id, name: p.name, path: `/book/${p.booking_slug}/thanks` })),
+  });
+});
+
+router.post('/guest-reviews/:id', async (req, res) => {
+  const action = req.body && req.body.action;
+  if (!['publish', 'private', 'delete'].includes(action)) return res.status(400).json({ error: 'Choose what to do with it' });
+  const review = await guestReviews.find(Number(req.params.id) || 0);
+  if (!review) return res.status(404).json({ error: 'Somebody already dealt with this review' });
+  if (denyIfOutOfScope(req, res, review.property_id)) return;
+  if (action === 'publish' && !review.may_publish) return res.status(409).json({ error: 'This guest did not agree to show it on the website' });
+  if (action === 'delete') await guestReviews.remove(review.id);
+  else await guestReviews.accept(review.id, action === 'publish' ? 'show' : 'hide');
+  res.json({ done: action });
 });
 
 router.post('/reviews', async (req, res) => {

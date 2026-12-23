@@ -108,6 +108,8 @@ const EVENTS = {
   // A guest wrote. Somebody is waiting on an answer, often about getting
   // in, so it reaches the phone.
   guest_message: { severity: 'attention' },
+  // A guest wrote a review on their thank-you page. It can wait.
+  guest_review: { severity: 'info' },
   // A competitor sold nights — one summary per run of the peer check.
   peer_booked: { severity: 'info' },
   // The peer check could read no listing at all, so it has gone quiet.

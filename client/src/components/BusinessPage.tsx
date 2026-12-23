@@ -22,6 +22,7 @@ interface Standing {
   similar: { id: number; name: string; months: { month: string; key: string; own_pct: number | null; similar_pct: number | null; verdict: Verdict | null }[] }[];
   rating: { property: string; rating: number; reviews: number } | null;
   offer_percent: number | null;
+  reviews_waiting: number;
 }
 
 const PILL: Record<string, [string, string]> = {
@@ -147,7 +148,7 @@ export function BusinessPage({ propertyId = 0, houses, isAdmin, onNavigate, onOp
         text={data && data.offer_percent ? `Payment links and the ${data.offer_percent}% offer for past guests` : 'Payment links and offers for past guests'}
         onClick={() => onNavigate('direct')} />
         <MenuRow icon="star" title="Reviews"
-        text={data && data.rating ? `${data.rating.property}: ${data.rating.rating} from ${data.rating.reviews} reviews` : 'What guests said'}
+        text={data && data.reviews_waiting ? `${data.reviews_waiting} from direct guests to read` : data && data.rating ? `${data.rating.property}: ${data.rating.rating} from ${data.rating.reviews} reviews` : 'What guests said'}
         onClick={onOpenReviews} />
         {isAdmin && <MenuRow icon="globe" title="Website" text="Visitors and where they come from" onClick={() => onNavigate('website')} />}
       </Group>
