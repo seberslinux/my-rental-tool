@@ -13,7 +13,7 @@ const { getAll, getOne } = require('../db/database');
 const { scopeProperties, denyIfOutOfScope } = require('../middleware/auth');
 const { getApiKeyForUser } = require('../services/api-key-resolver');
 const smoobu = require('../services/smoobu');
-const { conversation, threads, markRead, unreadCount } = require('../services/guest-messages');
+const { conversation, threads, markRead, unreadCount, needsAnswer, stateOf, settle, want, waitingCount } = require('../services/guest-messages');
 const ai = require('../services/ai-assist');
 
 /** Long enough for directions to the key box; short enough to be a message. */
@@ -49,9 +49,14 @@ router.get('/threads', async (req, res) => {
   }
 });
 
-/** How many conversations are waiting — from this app's own record, no Smoobu call. */
+/** For the badge: how many are unread, and how many want an answer (null when Smoobu cannot say). */
 router.get('/unread', async (req, res) => {
-  res.json({ unread: await unreadCount(req.accessiblePropertyIds) });
+  const scope = req.accessiblePropertyIds;
+  const waiting = await waitingCount(scope === null ? 'all' : [...scope].sort().join(','), async () =>
+    // The newest page is plenty: anything older has scrolled past two weeks.
+    threads(await scopedProperties(req), await getApiKeyForUser(req.user.id), { maxPages: 1 })
+  ).catch((err) => { console.error('Guest messages: count failed —', err.message); return null; });
+  res.json({ unread: await unreadCount(scope), waiting });
 });
 
 /** The booking a conversation is about, if this account may see it. */
@@ -63,7 +68,7 @@ async function bookingFor(req, res) {
   }
   const row = await getOne(
     `SELECT b.smoobu_id, b.guest_name, b.check_in, b.check_out, b.platform, b.property_id,
-            b.status, b.num_guests AS adults, b.children, b.raw_payload, p.name AS property
+            b.status, b.created_at, b.num_guests AS adults, b.children, b.raw_payload, p.name AS property
        FROM bookings b JOIN properties p ON p.id = b.property_id
       WHERE b.smoobu_id = $1`,
     [id]
@@ -108,7 +113,8 @@ router.get('/:bookingId', async (req, res) => {
     const messages = await conversation(booking.smoobu_id, await getApiKeyForUser(req.user.id));
     const latest = messages.length ? messages[messages.length - 1].id : null;
     if (req.query.peek !== '1') await markRead(booking.smoobu_id, latest, booking.property_id);
-    res.json({ booking, messages, ai: ai.available(), summary: await ai.stored(booking.smoobu_id, latest) });
+    const needs = needsAnswer(messages[messages.length - 1], await stateOf(booking.smoobu_id));
+    res.json({ booking, messages, needs_answer: needs, ai: ai.available(), summary: await ai.stored(booking.smoobu_id, latest) });
   } catch (err) {
     unreachable(res, err);
   }
@@ -147,6 +153,16 @@ router.post('/:bookingId', async (req, res) => {
     // Sent, and the re-read failed. Say both, so nobody sends it twice.
     res.json({ sent: true, booking, messages: null, warning: 'Sent. Could not reload the conversation.' });
   }
+});
+
+/** The host's own word on whether the guest's last message needs an answer. */
+router.put('/:bookingId/needs-answer', async (req, res) => {
+  const { message_id: id, needs } = req.body || {};
+  if (!Number.isInteger(id) || id <= 0 || typeof needs !== 'boolean') return res.status(400).json({ error: 'That is not a message' });
+  const booking = await bookingFor(req, res);
+  if (!booking) return;
+  await (needs ? want : settle)(booking.smoobu_id, id, booking.property_id);
+  res.json({ needs_answer: needs });
 });
 
 /** Claude's failure, or Smoobu's, as something a person can act on. */

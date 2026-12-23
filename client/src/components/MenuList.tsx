@@ -18,13 +18,13 @@ export function Group({ title, right, note, children }: { title?: string; right?
 }
 
 export function MenuRow({ icon, title, text, tone = 'grey', busy = false, onClick, expanded }: {
-  icon: IconName; title: string; text?: string; tone?: 'grey' | 'red'; busy?: boolean; onClick: () => void;
+  icon: IconName; title: string; text?: string; tone?: 'grey' | 'red' | 'blue'; busy?: boolean; onClick: () => void;
   /** For a row that opens in place rather than going somewhere. */
   expanded?: boolean;
 }) {
   return (
     <button onClick={onClick} disabled={busy} aria-expanded={expanded} className="w-full text-left flex gap-3 items-center px-4 py-3 text-[#222222] hover:bg-[#FAFAFA]">
-      <span className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${tone === 'red' ? 'bg-[#FCEBEB] text-[#A32D2D]' : 'bg-[#F0F0F0] text-[#5A5A5A]'}`}>
+      <span className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${tone === 'red' ? 'bg-[#FCEBEB] text-[#A32D2D]' : tone === 'blue' ? 'bg-[#E6F1FB] text-[#14518A]' : 'bg-[#F0F0F0] text-[#5A5A5A]'}`}>
         <Icon name={icon} size={16} className={busy ? 'animate-spin' : ''} />
       </span>
       <span className="flex-1 min-w-0">

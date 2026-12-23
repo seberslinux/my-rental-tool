@@ -141,7 +141,9 @@ test('a website booking remembers where its visit came from; the report adds it 
     [['Direct', 1, 0, 0], ['Google', 1, 0, 0], ['Instagram', 1, 1, 1]]);
   assert.equal(r.unmatched_bookings, 1, "Dee's booking, whose visit we never saw");
   assert.deepEqual(r.pages[0], { path: '/', views: 2, visitors: 2 });
-  assert.deepEqual(r.campaigns, [{ source: 'Instagram', campaign: 'summer', visitors: 1 }]);
+  assert.deepEqual(r.campaigns, [{ source: 'Instagram', campaign: 'summer', visitors: 1, book_clicks: 1 }]);
+  assert.equal(r.website_url, 'https://scarboroughgetaways.com');
+  assert.deepEqual(r.booking_pages.map((p) => p.path), ['/book/the-loft'], 'only houses that take bookings can be linked to');
 });
 
 test('device, language and country are read from the request, not from anything stored about the person', () => {

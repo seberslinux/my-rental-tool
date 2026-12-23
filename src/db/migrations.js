@@ -1345,6 +1345,8 @@ async function runMigrations() {
   `);
   // The last message the host said needs no answer.
   await pool.query(`ALTER TABLE guest_message_state ADD COLUMN IF NOT EXISTS settled_message_id BIGINT`);
+  // The last message the host said does need one, though it did not look it.
+  await pool.query(`ALTER TABLE guest_message_state ADD COLUMN IF NOT EXISTS wanted_message_id BIGINT`);
 
   // The next-booking offer Smoobu's automated messages insert: one row,
   // the shared code behind it and what each house was last sent.

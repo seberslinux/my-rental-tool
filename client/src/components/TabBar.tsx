@@ -10,10 +10,11 @@ export const SECTIONS: { id: string; label: string; icon: IconName }[] = [
 
 /** The page each one opens from, and so where "back" goes. */
 export const PARENT: Record<string, string> = {
-  cleaners: 'home', todo: 'home', settings: 'home',
+  cleaners: 'home', cleaner: 'cleaners', todo: 'home', settings: 'home',
   'rates-limits': 'rates', 'rates-nights': 'rates', 'rates-rules': 'rates', 'rates-fees': 'rates',
   'peers-prices': 'peers', 'peers-sales': 'peers', 'peers-add': 'peers',
-  rates: 'business', peers: 'business', direct: 'business', website: 'business', money: 'business', analytics: 'business',
+  'direct-new': 'direct', 'direct-setup': 'direct', 'money-costs': 'money',
+  rates: 'business', peers: 'business', direct: 'business', website: 'business', money: 'business', analytics: 'business', reviews: 'business',
   properties: 'settings', users: 'settings', smoobu: 'settings',
 };
 /** Which of the four is lit. Settings belongs to none of them. */
@@ -26,7 +27,7 @@ export const sectionOf = (tab: string) => {
 export function TabBar({ activeTab, onTabChange, messagesBadge = 0 }: {
   activeTab: string;
   onTabChange: (tab: string) => void;
-  /** Conversations with a guest message nobody has opened. */
+  /** Guests waiting for an answer. */
   messagesBadge?: number;
 }) {
   const lit = sectionOf(activeTab);
@@ -41,7 +42,7 @@ export function TabBar({ activeTab, onTabChange, messagesBadge = 0 }: {
           <Icon name={s.icon} size={22} stroke={lit === s.id ? 2 : 1.6} />
           {s.label}
           {s.id === 'messages' && messagesBadge > 0 &&
-        <span aria-label={`${messagesBadge} unread`} className="absolute top-1 left-[calc(50%+5px)] min-w-[16px] h-4 px-1 rounded-full bg-[#C23300] text-white text-[11px] font-bold leading-4 text-center">{messagesBadge}</span>
+        <span aria-label={`${messagesBadge} waiting for an answer`} className="absolute top-1 left-[calc(50%+5px)] min-w-[16px] h-4 px-1 rounded-full bg-[#C23300] text-white text-[11px] font-bold leading-4 text-center">{messagesBadge}</span>
         }
         </button>
       )}

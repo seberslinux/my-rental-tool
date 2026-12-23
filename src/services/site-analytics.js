@@ -218,8 +218,10 @@ async function report({ from, to }) {
       GROUP BY path ORDER BY views DESC LIMIT 10`, range
   );
   const campaigns = await getAll(
-    `SELECT source, campaign, COUNT(DISTINCT visitor)::int AS visitors
-       FROM site_events WHERE kind = 'pageview' AND campaign IS NOT NULL AND day BETWEEN $1 AND $2
+    `SELECT c.source, c.campaign, COUNT(DISTINCT c.visitor)::int AS visitors,
+            COUNT(DISTINCT c.visitor) FILTER (WHERE EXISTS (SELECT 1 FROM site_events e WHERE e.visitor = c.visitor AND e.day = c.day
+                                                            AND e.kind IN ('book_click', 'search_dates', 'select_dates')))::int AS book_clicks
+       FROM site_events c WHERE c.kind = 'pageview' AND c.campaign IS NOT NULL AND c.day BETWEEN $1 AND $2
       GROUP BY 1, 2 ORDER BY visitors DESC LIMIT 10`, range
   );
 

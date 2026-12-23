@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
+import { date as prettyDay } from './PricingParts';
 
 /**
  * Ask one named cleaner to come, from wherever you happen to be.
@@ -63,7 +64,7 @@ export function RequestCleanerDialog({
       setError((await res.json().catch(() => ({}))).error || 'Could not send that');
       return;
     }
-    onDone(`${cleaner.name} has been asked about ${date}.`);
+    onDone(`${cleaner.name} has been asked about ${prettyDay(date, true)}.`);
   };
 
   return (

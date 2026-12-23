@@ -299,3 +299,51 @@ test('a full date is taken as given', async () => {
     .get('/api/analytics/data?display_currency=ZAR&from=2026-03-01&to=2026-03-15')
     .expect(200);
 });
+
+// --- the year before, like for like ---------------------------------------
+
+test('last year counts nights inside the range, as this year does', async () => {
+  const admin = await seedUser({ role: 'admin' });
+  const property = await seedProperty({ owner: admin });
+  const direct = { property, platform: 'Direct booking' };
+  // Ten nights over New Year, five of them in January.
+  await seedBooking({ ...direct, check_in: '2023-12-27', check_out: '2024-01-06', total_price: 10000 });
+  await seedBooking({ ...direct, check_in: '2024-01-10', check_out: '2024-01-12', total_price: 4000 });
+  await seedBooking({ ...direct, check_in: '2025-01-10', check_out: '2025-01-12', total_price: 5000 });
+
+  const agent = await getAgent();
+  await loginAs(agent, admin);
+  const { body } = await agent.get('/api/analytics/data?from=2025-01&to=2025-01').expect(200);
+
+  assert.equal(body.prior_summary.total_revenue, 9000);
+  assert.equal(body.prior_summary.net_revenue, 9000);
+  assert.equal(body.prior_summary.total_nights, 7);
+  assert.equal(body.prior_summary.avg_occupancy, 23);
+  assert.equal(body.prior_summary.so_far, null, 'a finished period needs no "so far"');
+  assert.deepEqual(body.prior_summary.revenue_timeline.map((m) => [m.month, m.total]), [['2024-01', 4000]]);
+});
+
+test('a booking without a price does not pull down what early bookers pay', async () => {
+  const admin = await seedUser({ role: 'admin' });
+  const property = await seedProperty({ owner: admin });
+  const early = { property, lead_time_days: 40 };
+  const a = await seedBooking({ ...early, total_price: 6000 });
+  const b = await seedBooking({ ...early, check_in: '2025-06-20', check_out: '2025-06-23', total_price: 0, platform: 'Vrbo' });
+  await pool.query('UPDATE bookings SET lead_time_days = 40, price_per_night = total_price / 3 WHERE id = ANY($1)', [[a.id, b.id]]);
+
+  const agent = await getAgent();
+  await loginAs(agent, admin);
+  const { body } = await agent.get('/api/analytics/data').expect(200);
+  assert.deepEqual(body.lead_time_distribution, [{ bucket: '31-60 days', count: 2, avg_ppn: 2000 }]);
+});
+
+test('stays of four weeks or more are named, with their channel', async () => {
+  const admin = await seedUser({ role: 'admin' });
+  const property = await seedProperty({ owner: admin });
+  await seedBooking({ property, check_in: '2025-04-20', check_out: '2025-07-20', platform: 'Direct booking' });
+  await seedBooking({ property, check_in: '2025-08-01', check_out: '2025-08-04' });
+  const agent = await getAgent();
+  await loginAs(agent, admin);
+  const { body } = await agent.get('/api/analytics/data?from=2025-01&to=2025-12').expect(200);
+  assert.deepEqual(body.long_stays, [{ check_in: '2025-04-20', check_out: '2025-07-20', channel: 'Direct' }]);
+});

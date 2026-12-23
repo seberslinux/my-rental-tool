@@ -1,123 +1,92 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, AlertCircle, MessageCircle } from 'lucide-react';
-import { apiGet, Unauthorized } from '../data/session';
-import { ConversationView } from './Conversation';
+import React, { useEffect, useState } from 'react';
+import { useLoad } from '../data/direct';
+import { dateKey } from '../data/properties';
+import { when } from './Conversation';
+import { Icon } from './Icon';
+import { Group } from './MenuList';
+import { BTN, NOTE, PAGE, shortDate } from './PricingParts';
 
 /**
- * Guest messages: read them, answer them.
+ * Guest messages from every channel, the guests who want an answer first.
  *
- * Smoobu already gathers every channel's messages into one inbox, so an
- * Airbnb guest and a Booking.com guest are answered from the same place,
- * and the reply goes back through whichever channel they booked on. This
- * page reads that inbox and writes to it; it keeps no copy.
- *
- * Text only, on purpose. A guest's message can arrive as HTML, and the
- * server reduces it to words before it gets here — nothing a guest typed
- * is ever rendered as markup.
+ * Smoobu gathers them into one inbox and takes the reply back to the
+ * channel; this keeps no copy. What wants an answer is worked out from the
+ * guest's words (guest-messages.js), and the host can overrule it on the
+ * guest's own page.
  */
 
 interface Thread {
-  booking_id: number;
-  guest_name: string;
-  property_id: number;
-  property: string;
-  latest: {id: number | null;text: string;at: string | null;};
-  unread: boolean;
+  booking_id: number; guest_name: string; property: string; check_in: string | null; check_out: string | null; status: string | null;
+  latest: { text: string; at: string | null; from: 'guest' | 'you' | null };
+  unread: boolean; needs_answer: boolean;
 }
 
-const CARD = 'bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)]';
-
-/** Smoobu's "YYYY-MM-DD HH:MM:SS", said the way a person would. */
-function when(at: string | null): string {
-  if (!at) return '';
-  const d = new Date(at.replace(' ', 'T'));
-  if (Number.isNaN(d.getTime())) return '';
-  const today = new Date();
-  const sameDay = d.toDateString() === today.toDateString();
-  if (sameDay) return d.toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit' });
-  const days = Math.round((today.getTime() - d.getTime()) / 86400000);
-  if (days < 7) return d.toLocaleDateString('en-ZA', { weekday: 'short' });
-  return d.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short' });
+const PAGE_SIZE = 20;
+const dates = (from: string, to: string) => from.slice(0, 7) === to.slice(0, 7) ? `${Number(from.slice(8))} to ${shortDate(to)}` : `${shortDate(from)} to ${shortDate(to)}`;
+/** "Hill Top Lodge, staying until 26 Dec". */
+function stayOf(t: Thread) {
+  const now = dateKey(new Date());
+  const house = t.property;
+  if (t.status === 'cancelled') return `${house}, cancelled`;
+  if (!t.check_in || !t.check_out) return house;
+  if (t.check_out < now) return `${house}, stayed ${dates(t.check_in, t.check_out)}`;
+  if (t.check_in <= now) return `${house}, staying until ${shortDate(t.check_out)}`;
+  return `${house}, ${dates(t.check_in, t.check_out)}`;
 }
 
-export function MessagesPage({ initialBookingId = null, onUnreadChange, propertyId = 0 }: {
-  /** Open straight into one conversation — the push notification's link. */
-  initialBookingId?: number | null;
-  /** How many conversations are waiting, for the tab badge. */
-  onUnreadChange?: (n: number) => void;
-  propertyId?: number;
+export function MessagesPage({ propertyId = 0, onOpen, onWaiting }: {
+  propertyId?: number; onOpen: (bookingId: number) => void;
+  /** How many guests are waiting, for the badge in the menu. */
+  onWaiting: (n: number) => void;
 }) {
-  const [threads, setThreads] = useState<Thread[] | null>(null);
-  const [failed, setFailed] = useState('');
-  const [openId, setOpenId] = useState<number | null>(initialBookingId);
+  const { data, failed, load } = useLoad<{ threads: Thread[] }>(`/api/messages/threads${propertyId ? `?property_id=${propertyId}` : ''}`);
+  const [all, setAll] = useState(false);
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const threads = data?.threads || [];
+  // Longest wait first: that guest is the one to answer next.
+  const waiting = threads.filter((t) => t.needs_answer).reverse();
+  const rest = all ? threads : threads.filter((t) => !t.needs_answer);
+  useEffect(() => { if (data && !propertyId) onWaiting(waiting.length); }, [data]);
 
-  const loadThreads = useCallback(async () => {
-    setFailed('');
-    try {
-      const d = await apiGet<{threads: Thread[];unread: number;}>(
-        propertyId ? `/api/messages/threads?property_id=${propertyId}` : '/api/messages/threads');
-      setThreads(d.threads || []);
-      if (onUnreadChange && !propertyId) onUnreadChange(d.unread || 0);
-    } catch (e) {
-      if (!(e instanceof Unauthorized)) setFailed('Could not reach Smoobu for your messages.');
-    }
-  }, [propertyId, onUnreadChange]);
-
-  useEffect(() => { loadThreads(); }, [loadThreads]);
-  useEffect(() => { if (initialBookingId) setOpenId(initialBookingId); }, [initialBookingId]);
-
-  if (openId) {
-    return (
-      <ConversationView
-        bookingId={openId}
-        onBack={() => { setOpenId(null); loadThreads(); }} />);
-  }
-
+  if (failed) return <div className={`${PAGE} flex items-center gap-3`}><p className={`${NOTE} flex-1`}>Could not reach Smoobu for your messages.</p><button type="button" onClick={load} className={BTN}>Try again</button></div>;
+  if (!data) return <div className={PAGE}><p role="status" className={NOTE}>Reading your messages…</p></div>;
+  const chip = (on: boolean) => `min-h-[44px] px-3.5 rounded-full border text-[13px] font-semibold ${on ? 'bg-[#222222] border-[#222222] text-white' : 'bg-white border-[#D5D5D5] text-[#222222]'}`;
   return (
-    <div className="p-4 lg:px-8 lg:py-6 bg-[#F7F7F7] min-h-full">
-      <div className="lg:max-w-[860px]">
-        {failed ?
-        <div className={`${CARD} px-4 py-3 flex items-center gap-2`}>
-            <AlertCircle className="w-4 h-4 text-[#D93900] shrink-0" />
-            <span className="text-[14px] text-[#222222] flex-1">{failed}</span>
-            <button onClick={loadThreads} className="flex items-center gap-1 text-[13px] font-semibold text-[#FF385C]">
-              <RefreshCw className="w-3.5 h-3.5" /> Try again
-            </button>
-          </div> :
-        threads === null ?
-        <p className="text-[14px] text-[#717171] px-1">Loading your messages…</p> :
-        threads.length === 0 ?
-        <div className={`${CARD} px-4 py-6 text-center`}>
-            <MessageCircle className="w-6 h-6 text-[#B0B0B0] mx-auto mb-2" />
-            <p className="text-[15px] font-medium text-[#222222]">No conversations yet</p>
-            <p className="text-[13px] text-[#717171]">When a guest writes, it shows up here and on your phone.</p>
-          </div> :
-
-        <div className={`${CARD} overflow-hidden`}>
-            {threads.map((t, i) =>
-          <button
-            key={t.booking_id}
-            onClick={() => setOpenId(t.booking_id)}
-            className={`w-full text-left flex items-start gap-3 px-4 py-3 ${i > 0 ? 'border-t border-[#F0F0F0]' : ''}`}>
-                <span className={`mt-[7px] w-[8px] h-[8px] rounded-full shrink-0 ${t.unread ? 'bg-[#FF385C]' : 'bg-transparent'}`}
-            aria-label={t.unread ? 'Unread' : undefined} />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-baseline gap-2">
-                    <span className={`flex-1 text-[15px] text-[#222222] leading-snug ${t.unread ? 'font-semibold' : 'font-medium'}`}>
-                      {t.guest_name}
-                    </span>
-                    <span className="shrink-0 text-[12px] text-[#717171] tabular-nums">{when(t.latest.at)}</span>
-                  </div>
-                  <div className="text-[12px] text-[#717171]">{t.property}</div>
-                  <div className={`text-[13px] leading-snug line-clamp-2 ${t.unread ? 'text-[#222222]' : 'text-[#717171]'}`}>
-                    {t.latest.text}
-                  </div>
-                </div>
-              </button>
-          )}
-          </div>
-        }
+    <div className={`${PAGE} !pt-4`}>
+      <div className="flex flex-wrap gap-2 mb-[22px]">
+        <button type="button" aria-pressed={!all} onClick={() => setAll(false)} className={chip(!all)}>Needs an answer ({waiting.length})</button>
+        <button type="button" aria-pressed={all} onClick={() => setAll(true)} className={chip(all)}>All</button>
       </div>
+      {!all &&
+      <Group title="Needs an answer">
+          {waiting.length === 0 ? <p className={`${NOTE} px-4 py-3`}>Nobody is waiting for an answer.</p> : waiting.map((t) => <Guest key={t.booking_id} t={t} waiting onOpen={onOpen} />)}
+        </Group>
+      }
+      {(rest.length > 0 || all) &&
+      <Group title={all ? 'All messages' : 'No answer needed'} note={all || threads.length === 0 ? undefined : 'Sorted by what the guest wrote. If one is wrong, open it and mark it as needing an answer.'}>
+          {rest.length === 0 ? <p className={`${NOTE} px-4 py-3`}>No messages yet. When a guest writes, it shows here.</p> :
+        rest.slice(0, limit).map((t) => <Guest key={t.booking_id} t={t} waiting={all && t.needs_answer} onOpen={onOpen} />)}
+        </Group>
+      }
+      {rest.length > limit && <button type="button" onClick={() => setLimit(limit + PAGE_SIZE)} className={`${BTN} -mt-2`}>Show more</button>}
     </div>);
+
+}
+
+function Guest({ t, waiting = false, onOpen }: { t: Thread; waiting?: boolean; onOpen: (id: number) => void }) {
+  const words = t.latest.text.replace(/\s+/g, ' ').trim();
+  return (
+    <button type="button" onClick={() => onOpen(t.booking_id)} className={`w-full text-left flex gap-3 px-4 py-3 hover:bg-[#FAFAFA] ${waiting ? 'items-center' : 'items-start'}`}>
+      {waiting && <span className="w-8 h-8 rounded-full bg-[#FCEBEB] text-[#A32D2D] flex items-center justify-center shrink-0"><Icon name="msg" size={17} /></span>}
+      <span className="flex-1 min-w-0">
+        <span className="block text-[15px] leading-[21px] font-medium text-[#222222]">{t.guest_name.trim().split(/\s+/)[0]}</span>
+        <span className="block text-[13px] leading-[18px] text-[#666666] mt-0.5">{stayOf(t)}</span>
+        <span className="block text-[13px] leading-[18px] text-[#666666] mt-0.5 line-clamp-3 break-words">
+          {t.latest.from === 'guest' ? words ? `“${words}”` : 'Sent a photo or file' : `You: ${words}`}
+        </span>
+      </span>
+      <span className="text-[15px] leading-[21px] font-semibold text-[#222222] whitespace-nowrap tabular-nums">{when(t.latest.at, false)}</span>
+      {waiting && <Icon name="right" size={16} className="text-[#8A8A8A]" />}
+    </button>);
 
 }

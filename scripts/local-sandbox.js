@@ -36,9 +36,11 @@ const host = (h, message) => ({ id: next++, type: 2, subject: '', message, creat
 /** By booking, from scripts/seed-local.js. */
 const chats = {
   990005: [
+    { ...host(400, 'Hi Gracey,\n\nThank you for booking The loft. The day before you arrive we send you everything you need.\n\nFrancesca & Stephan'), subject: 'Your stay at The loft is confirmed' },
     guest(50, 'Hi, we land at 14:00. Is an early check-in possible?'),
     host(49, 'Hi Gracey, the house will be ready from 14:00. See you then!'),
     guest(48, 'Perfect, thank you.'),
+    { ...host(30, 'Hi Gracey,\n\nThe key box is next to the gate. Check-in is from 15:00.\n\nFrancesca & Stephan'), subject: 'Tomorrow at The loft: everything you need' },
     host(20, 'Welcome! I hope you found everything. Just write if you need something.'),
     guest(2, 'All lovely, thanks. Is there wood or charcoal for the braai?'),
   ],

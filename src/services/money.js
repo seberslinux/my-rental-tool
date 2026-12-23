@@ -225,6 +225,14 @@ async function overview(propertyIds, today = new Date().toISOString().slice(0, 1
   const upcoming = items.filter((p) => p.status !== 'received');
   const within = (n) => upcoming.filter((p) => p.status === 'expected' && p.date <= addDays(today, n));
 
+  // The month to look at: this one while most of it is ahead, then the next.
+  const focusKey = Number(today.slice(8, 10)) <= 15 ? today.slice(0, 7) : addDays(`${today.slice(0, 7)}-28`, 4).slice(0, 7);
+  const focus = { month: focusKey, Airbnb: 0, 'Booking.com': 0, VRBO: 0, Direct: 0, total: 0 };
+  for (const p of items.filter((x) => x.date.slice(0, 7) === focusKey)) {
+    focus[p.channel] = round((focus[p.channel] || 0) + p.amount);
+    focus.total = round(focus.total + p.amount);
+  }
+
   const months = new Map();
   for (const p of items.filter((x) => x.status === 'received')) {
     const m = p.date.slice(0, 7);
@@ -241,6 +249,7 @@ async function overview(propertyIds, today = new Date().toISOString().slice(0, 1
       this_month: sum(items.filter((p) => p.status === 'received' && p.date >= monthStart)),
     },
     upcoming,
+    focus,
     months: [...months.values()].sort((a, b) => b.month.localeCompare(a.month)),
   };
 }
