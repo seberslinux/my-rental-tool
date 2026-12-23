@@ -118,10 +118,7 @@ function countryFromPhone(phone) {
 // Clear all bookings and resync from Smoobu (admin only)
 router.post('/reset-and-resync', requireRole('admin'), async (req, res) => {
   try {
-    // 1. Delete all bookings
-    await run('DELETE FROM bookings');
-
-    // 2. Resync properties
+    // 1. Resync properties
     const syncApiKey = await getApiKeyForUser(req.user.id);
     if (!syncApiKey) return res.status(400).json({ error: 'No Smoobu API key configured' });
 
@@ -151,7 +148,8 @@ router.post('/reset-and-resync', requireRole('admin'), async (req, res) => {
       }
     });
 
-    // 3. Resync all bookings
+    // 2. Read every booking before touching ours. This used to delete
+    // first, so a Smoobu that did not answer left the app with none.
     const twoYearsAgo = new Date(Date.now() - 2 * 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
     const sixMonthsOut = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
     const allBookings = await smoobu.getAllBookings({ from: twoYearsAgo, to: sixMonthsOut }, syncApiKey);
@@ -161,7 +159,10 @@ router.post('/reset-and-resync', requireRole('admin'), async (req, res) => {
     for (const p of propsForCurrency) propCurrencyMap[p.smoobu_id] = p.base_currency || 'ZAR';
 
     const { detectCurrency } = require('../services/currency-detect');
+    // 3. Replace them, in one go. Only the dates Smoobu was asked about:
+    // older bookings would not come back.
     await transaction(async (client) => {
+      await client.query('DELETE FROM bookings WHERE check_in >= $1 AND check_in <= $2', [twoYearsAgo, sixMonthsOut]);
       for (const b of allBookings) {
         // Through the mapper and the shared write. These two paths
         // each carried their own copy of the mapping, and neither

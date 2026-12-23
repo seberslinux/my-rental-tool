@@ -76,8 +76,13 @@ router.put('/:id', async (req, res) => {
   if (!user) return res.status(404).json({ error: 'User not found' });
 
   // Prevent admin from deactivating themselves
-  if (userId === req.user.id && active === 0) {
+  if (userId === req.user.id && active !== undefined && !active) {
     return res.status(400).json({ error: 'Cannot deactivate your own account' });
+  }
+
+  // The last admin to do this would lock everybody out of this page.
+  if (userId === req.user.id && role !== undefined && role !== user.role) {
+    return res.status(400).json({ error: 'You cannot change your own role' });
   }
 
   const updates = [];
