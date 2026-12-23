@@ -14,6 +14,8 @@ const { notify } = require('../services/notify');
 const { isBlockedPlatform } = require('../services/analytics-calc');
 // One definition of a job that is still somebody's commitment.
 const { STILL_ON_SQL } = require('../services/job-life');
+// What a clean costs, shared with Costs.
+const { PAY_SQL } = require('../services/cleaner-pay');
 // Never `*`: the row holds the PIN hash. See that module.
 const { cleanerColumns } = require('../db/cleaner-columns');
 
@@ -382,7 +384,11 @@ router.get('/:id/calendar', async (req, res) => {
   });
 });
 
-// Pay summary for a month
+/**
+ * Pay for a month: every clean with a cleaner on it, done or planned, as
+ * Costs counts it. Only the ones ticked off in the app would leave out the
+ * cleaners who do not use it.
+ */
 router.get('/pay-summary', async (req, res) => {
   const month = req.query.month; // YYYY-MM
 
@@ -394,13 +400,13 @@ router.get('/pay-summary', async (req, res) => {
   const endDate = `${month}-31`; // BETWEEN is inclusive; 31 is safe for any month
 
   let paramIdx = 1;
-  let sql = `SELECT cj.*, p.name AS property_name, p.cleaning_hours_required,
-            c.name AS cleaner_name, c.hourly_rate, c.flat_rate, c.rate_type
-     FROM cleaning_jobs cj
-     JOIN properties p ON cj.property_id = p.id
-     JOIN cleaners c ON cj.cleaner_id = c.id
-     WHERE cj.status = 'completed'
-       AND cj.cleaning_date BETWEEN $${paramIdx++} AND $${paramIdx++}`;
+  let sql = `SELECT j.id, j.cleaner_id, j.cleaning_date::text AS cleaning_date, j.status, p.name AS property_name,
+            c.name AS cleaner_name, ${PAY_SQL} AS amount
+     FROM cleaning_jobs j
+     JOIN properties p ON j.property_id = p.id
+     JOIN cleaners c ON j.cleaner_id = c.id
+     WHERE j.${STILL_ON_SQL}
+       AND j.cleaning_date BETWEEN $${paramIdx++} AND $${paramIdx++}`;
   const params = [startDate, endDate];
 
   // Narrowed to what the caller may see. A property asked for outside that
@@ -409,11 +415,11 @@ router.get('/pay-summary', async (req, res) => {
   if (propIds) {
     if (propIds.length === 0) return res.json({ month, cleaners: [], grand_total: 0 });
     const placeholders = propIds.map(() => `$${paramIdx++}`).join(',');
-    sql += ` AND cj.property_id IN (${placeholders})`;
+    sql += ` AND j.property_id IN (${placeholders})`;
     propIds.forEach(id => params.push(id));
   }
 
-  sql += ' ORDER BY c.name ASC, cj.cleaning_date ASC';
+  sql += ' ORDER BY c.name ASC, j.cleaning_date ASC';
   const jobs = await getAll(sql, params);
 
   const cleanerMap = {};
@@ -429,18 +435,13 @@ router.get('/pay-summary', async (req, res) => {
       };
     }
 
-    const hours = job.cleaning_hours_required || 0;
-    const rate = job.rate_type === 'flat' ? job.flat_rate : job.hourly_rate;
-    const amount = job.rate_type === 'flat' ? job.flat_rate : job.hourly_rate * hours;
-
+    const amount = job.amount || 0;
     cleanerMap[job.cleaner_id].jobs.push({
       job_id: job.id,
       property_name: job.property_name,
       cleaning_date: job.cleaning_date,
-      hours: hours,
-      rate: rate,
-      rate_type: job.rate_type,
-      amount: amount,
+      status: job.status,
+      amount,
     });
 
     cleanerMap[job.cleaner_id].subtotal += amount;
@@ -798,6 +799,59 @@ router.post('/jobs/assign', async (req, res) => {
 });
 
 /**
+ * Somebody else for a clean that is already planned.
+ *
+ * Asking a second person used to be the only way to change who comes, and
+ * it left the first one down for the clean as well: two people at one
+ * house, and both of them paid. This moves the clean and tells them both.
+ */
+router.put('/jobs/:jobId/cleaner', async (req, res) => {
+  const cleanerId = Number(req.body && req.body.cleaner_id);
+  if (!Number.isInteger(cleanerId) || cleanerId <= 0) return res.status(400).json({ error: 'Choose a cleaner' });
+  const job = await getOne(
+    `SELECT j.*, p.name AS property_name, p.address FROM cleaning_jobs j JOIN properties p ON p.id = j.property_id WHERE j.id = $1`,
+    [req.params.jobId]
+  );
+  if (!job) return res.status(404).json({ error: 'That clean is no longer planned' });
+  if (denyIfOutOfScope(req, res, job.property_id)) return;
+  const cleaner = await getOne('SELECT id, name FROM cleaners WHERE id = $1', [cleanerId]);
+  if (!cleaner || (isScoped(req) && !managesAnyOf(req, await linkedPropertyIds(cleanerId)))) return res.status(404).json({ error: 'Cleaner not found' });
+  if (Number(job.cleaner_id) === cleanerId) return res.json({ id: job.id, cleaner_id: cleanerId });
+
+  try {
+    const moved = await run(
+      `UPDATE cleaning_jobs SET cleaner_id = $1, status = 'pending'
+        WHERE id = $2 AND started_at IS NULL AND completed_at IS NULL AND status IN ('pending', 'confirmed')`,
+      [cleanerId, job.id]
+    );
+    if (moved.rowCount === 0) return res.status(409).json({ error: 'That clean has already started or is over' });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: `${cleaner.name} is already down for that house that day` });
+    throw err;
+  }
+
+  const day = ymd(job.cleaning_date);
+  const about = { propertyId: job.property_id, jobId: job.id, link: '/' };
+  if (job.cleaner_id) {
+    await notify({
+      event: 'job_cancelled', cleanerId: job.cleaner_id, ...about,
+      title: `${job.property_name} on ${prettyDate(day)} is off`,
+      body: 'Somebody else is doing this clean, so you do not need to come.',
+    });
+  }
+  const free = cleanerDayStatus(await loadAvailability([cleanerId]), cleanerId, day).available;
+  await notify({
+    event: 'job_assigned', cleanerId, ...about,
+    title: free ? `Clean ${job.property_name} — ${prettyDate(day)}` : `Can you cover ${job.property_name} on ${prettyDate(day)}?`,
+    body: [
+      free ? '' : 'You are marked as not available that day, so this is a request — decline it if you cannot.',
+      `${job.start_time}–${job.end_time}.`, job.note || '', job.address || '',
+    ].filter(Boolean).join(' '),
+  });
+  res.json({ id: job.id, cleaner_id: cleanerId });
+});
+
+/**
  * Issue a one-time invitation so a cleaner can set their own PIN.
  *
  * The owner decides who gets access; the cleaner decides how they get in.
@@ -873,7 +927,8 @@ router.put('/:id', async (req, res) => {
   const updates = [];
   const values = [];
   for (const f of fields) {
-    if (req.body[f] !== undefined && req.body[f] !== '') {
+    // Email and notes can be emptied; an empty anything else means "leave it".
+    if (req.body[f] !== undefined && (req.body[f] !== '' || f === 'email' || f === 'notes')) {
       updates.push(`${f} = $${values.length + 1}`);
       values.push(req.body[f]);
     }

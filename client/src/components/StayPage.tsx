@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useLoad } from '../data/direct';
 import { Booking, ChannelType, cleanBefore, cleanForBooking, dateKey, holidaysDuring, properties } from '../data/properties';
 import { CancelBooking, ExtendStay } from './BookingChanges';
-import { CHANNEL, StayMark } from './ChannelIcon';
+import { CHANNEL } from './ChannelIcon';
+import { CleanRow } from './CleanRow';
 import { ChecklistEditor } from './ChecklistEditor';
 import { Conversation, StayMessages } from './Conversation';
 import { Icon } from './Icon';
@@ -19,19 +20,17 @@ import { BTN, Field, INPUT, NOTE, PAGE, Row, Said, cash, count, date, nextDay, s
 
 /** What the host can choose as where a guest came from; matches the server's list. */
 const LEAD_SOURCES = ['Airbnb', 'Booking.com', 'VRBO', 'Website', 'Direct', 'Stayed before', 'Google', 'Instagram', 'Facebook', 'A friend', 'Airbnb or Booking.com', 'Other'];
-type Reason = 'checkout' | 'checkin' | 'other';
 const typeOf = (platform: string): ChannelType => /airbnb/i.test(platform) ? 'airbnb' : /booking\.com/i.test(platform) ? 'bcom' : /vrbo|homeaway/i.test(platform) ? 'vrbo' : 'direct';
 const wd = (iso: string) => `${new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })} ${shortDate(iso)}`;
 
-export function StayPage({ id, booking: b, toReply = false, onName, onAnswered, onChanged, onCleaner }: {
+export function StayPage({ id, booking: b, toReply = false, onName, onAnswered, onChanged }: {
   id: number; booking?: Booking;
   /** Opened to answer: start at the reply. */
   toReply?: boolean;
   onName: (first: string) => void;
   onAnswered: () => void;
-  /** Extended or cancelled: what is loaded is out of date. */
-  onChanged: () => void;
-  onCleaner: (date: string, propertyId: number, reason: Reason) => void;
+  /** Extended, cancelled or another cleaner: what is loaded is out of date. */
+  onChanged: () => void | Promise<void>;
 }) {
   const { data: convo, setData, failed, load } = useLoad<Conversation>(`/api/messages/${id}`);
   const [part, setPart] = useState('');
@@ -105,8 +104,8 @@ export function StayPage({ id, booking: b, toReply = false, onName, onAnswered, 
 
       {b && !(ended && !before && !after) &&
       <Group title="Cleaning">
-          {(before || from >= now) && <Clean title={`Before arrival, ${day(before ? before.date : from)}`} who={before?.cleaner_name} away={before ? !before.cleaner_available : false} onChange={() => onCleaner(before ? before.date : from, b.propId, 'checkin')} />}
-          {(after || !ended) && <Clean title={`After checkout, ${day(after ? after.date : to)}`} who={after?.cleaner_name} away={after ? !after.cleaner_available : false} onChange={() => onCleaner(after ? after.date : to, b.propId, 'checkout')} />}
+          {(before || from >= now) && <CleanRow title={`Before arrival, ${day(before ? before.date : from)}`} date={before ? before.date : from} propertyId={b.propId} reason="checkin" job={before} onChanged={onChanged} />}
+          {(after || !ended) && <CleanRow title={`After checkout, ${day(after ? after.date : to)}`} date={after ? after.date : to} propertyId={b.propId} reason="checkout" job={after} onChanged={onChanged} />}
         </Group>
       }
 
@@ -138,14 +137,6 @@ const Round = ({ children }: { children: React.ReactNode }) =>
 
 const Retry = ({ text, onRetry }: { text: string; onRetry: () => void }) =>
 <div className="flex items-center gap-3"><p className={`${NOTE} flex-1`}>{text}</p><button type="button" onClick={onRetry} className={BTN}>Try again</button></div>;
-
-function Clean({ title, who, away, onChange }: { title: string; who?: string | null; away: boolean; onChange: () => void }) {
-  return (
-    <Row
-      icon={<Round><StayMark name="brush" /></Round>} title={title}
-      lines={[who || 'Nobody chosen yet', who && away && 'Not available that day', <button type="button" onClick={onChange} className={`${BTN} mt-2`}>{who ? 'Change' : 'Choose a cleaner'}</button>]} />);
-
-}
 
 /**
  * The guest's phone and where they came from. Smoobu has a number for only

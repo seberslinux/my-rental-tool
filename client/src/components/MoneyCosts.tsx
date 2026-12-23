@@ -19,7 +19,7 @@ type House = { id: number; name: string };
 
 const KINDS: [string, string][] = [['Supplies', 'Supplies'], ['Laundry', 'Laundry'], ['Cleaning', 'Cleaning'], ['Repair & Maintenance', 'Repairs'], ['Electricity', 'Electricity'], ['Water', 'Water'], ['Gardening', 'Gardening'], ['Improvements', 'Improvements'], ['Other', 'Something else']];
 /** This month, the next and the twelve before. */
-const months = () => {
+export const months = () => {
   const [y, m] = today().split('-').map(Number);
   return Array.from({ length: 14 }, (_, i) => new Date(Date.UTC(y, m - i, 1)).toISOString().slice(0, 7));
 };

@@ -17,6 +17,7 @@ import { CleanerDashboard } from './components/CleanerDashboard';
 import { NotificationGate } from './components/NotificationGate';
 import { PeersPage, PeersSection } from './components/PeersPage';
 import { NotificationsPanel } from './components/NotificationsPanel';
+import { CleanerPage } from './components/CleanerPage';
 import { CleanersPage } from './components/CleanersPage';
 import { PropertiesPage } from './components/PropertiesPage';
 import { UsersPage } from './components/UsersPage';
@@ -50,6 +51,8 @@ const TAB_PATHS: Record<string, string> = {
   calendar: '/calendar',
   messages: '/messages',
   cleaners: '/cleaners',
+  // After its parent, so the address opens the list.
+  cleaner: '/cleaners',
   analytics: '/analytics',
   reviews: '/reviews',
   properties: '/properties',
@@ -197,6 +200,8 @@ export function App() {
     return id ? { id, from: 'messages', reply: true } : null;
   });
   const [stayName, setStayName] = useState('');
+  /** The cleaner whose page is open; 0 is a new one. */
+  const [cleaner, setCleaner] = useState({ id: 0, name: '' });
   const [messagesUnread, setMessagesUnread] = useState(0);
   /**
    * A booking the URL asked for, until the data arrives to resolve it.
@@ -464,6 +469,8 @@ export function App() {
         return 'Home';
       case 'cleaners':
         return 'Cleaners';
+      case 'cleaner':
+        return cleaner.name || 'New cleaner';
       case 'analytics':
         return 'Analytics';
       case 'reviews':
@@ -536,6 +543,10 @@ export function App() {
 
   // A failed update has to be told apart from one that worked: Settings
   // says so, and the button to it carries a dot.
+  const reloadCleaning = async () => {
+    await loadCleaningDays(...cleaningRange());
+    setCleaningVersion((v) => v + 1);
+  };
   // The cleaning sheet lives on the calendar, so go there.
   const askCleaner = (date: string, pid: number, reason: 'checkout' | 'checkin' | 'other') => {
     setPickedFor({ propertyId: pid, reason });
@@ -583,7 +594,7 @@ export function App() {
   const back = activeTab === 'stay' ? {
     label: SECTIONS.find((s) => s.id === section)?.label || 'Back', onClick: closeStay,
   } : parent ? {
-    label: parent === 'settings' ? 'Settings' : parent === 'rates' ? 'Pricing' : parent === 'peers' ? 'Competitors' : parent === 'direct' ? 'Direct bookings' : parent === 'money' ? 'Money' : SECTIONS.find((s) => s.id === parent)?.label || 'Back',
+    label: parent === 'settings' ? 'Settings' : parent === 'rates' ? 'Pricing' : parent === 'peers' ? 'Competitors' : parent === 'direct' ? 'Direct bookings' : parent === 'money' ? 'Money' : parent === 'cleaners' ? 'Cleaners' : SECTIONS.find((s) => s.id === parent)?.label || 'Back',
     onClick: () => setActiveTab(parent),
   } : undefined;
 
@@ -705,7 +716,13 @@ export function App() {
           onPaymentLink={(pid, from, to) => { setLinkFor({ propertyId: pid, from, to }); setActiveTab('direct-new'); }} />
         }
 
-        {activeTab === 'cleaners' && <CleanersPage />}
+        {activeTab === 'cleaners' &&
+        <CleanersPage onOpen={(id, name = '') => { setCleaner({ id, name }); setActiveTab('cleaner'); }} onChanged={reloadCleaning} />}
+        {activeTab === 'cleaner' &&
+        <CleanerPage
+          key={cleaner.id} id={cleaner.id} houses={properties} onChanged={reloadCleaning}
+          onSaved={(id, name) => setCleaner({ id, name })} onGone={() => setActiveTab('cleaners')} />
+        }
         {activeTab === 'business' &&
         <BusinessPage
           propertyId={globalPropertyFilter}
@@ -764,8 +781,7 @@ export function App() {
           onChanged={async () => {
             await Promise.all([loadCalendarData(), loadCleaningDays(...cleaningRange())]);
             setCleaningVersion((v) => v + 1);
-          }}
-          onCleaner={askCleaner} />
+          }} />
         }
         {activeTab === 'smoobu' && <SmoobuConnectionPage isAdmin={userRole === 'admin'} />}
         {activeTab === 'settings' &&

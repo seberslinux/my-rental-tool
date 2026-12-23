@@ -10,7 +10,7 @@ export const SECTIONS: { id: string; label: string; icon: IconName }[] = [
 
 /** The page each one opens from, and so where "back" goes. */
 export const PARENT: Record<string, string> = {
-  cleaners: 'home', todo: 'home', settings: 'home',
+  cleaners: 'home', cleaner: 'cleaners', todo: 'home', settings: 'home',
   'rates-limits': 'rates', 'rates-nights': 'rates', 'rates-rules': 'rates', 'rates-fees': 'rates',
   'peers-prices': 'peers', 'peers-sales': 'peers', 'peers-add': 'peers',
   'direct-new': 'direct', 'direct-setup': 'direct', 'money-costs': 'money',

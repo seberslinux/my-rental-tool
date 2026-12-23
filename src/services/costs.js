@@ -17,6 +17,7 @@
 const { getAll, getOne, run } = require('../db/database');
 const { FEE_COLUMNS } = require('./channel-fees');
 const { bulkConvert, bulkConvertExpenses, getDisplayCurrency } = require('./exchange-rates');
+const { PAY_SQL } = require('./cleaner-pay');
 const { STILL_ON_SQL } = require('./job-life');
 const { revenueInWindow } = require('./revenue');
 
@@ -50,7 +51,7 @@ async function month(propertyIds, key) {
         WHERE b.status = 'confirmed' AND ($1::int[] IS NULL OR b.property_id = ANY($1::int[])) AND b.check_out > $2 AND b.check_in < $3`, mine),
     getAll(
       `SELECT p.name AS property, c.name AS cleaner, COUNT(*)::int AS n,
-              SUM(CASE WHEN c.rate_type = 'flat' THEN c.flat_rate ELSE c.hourly_rate * COALESCE(p.cleaning_hours_required, 0) END)::float AS amount
+              SUM(${PAY_SQL}) AS amount
          FROM cleaning_jobs j JOIN properties p ON p.id = j.property_id JOIN cleaners c ON c.id = j.cleaner_id
         WHERE j.${STILL_ON_SQL} AND ($1::int[] IS NULL OR j.property_id = ANY($1::int[]))
           AND j.cleaning_date::text >= $2 AND j.cleaning_date::text < $3
