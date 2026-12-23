@@ -68,6 +68,28 @@ test('asking sends figures for your own properties only, and keeps the answer', 
   assert.equal(rows[0].facts.properties.length, 1, 'with the figures Claude was shown');
 });
 
+test('every price is over two nights, and a price to try comes with its Smoobu rate', async () => {
+  const { agent, loft } = await setup();
+  await pool.query('UPDATE properties SET guest_markup_airbnb = 20.5 WHERE id = $1', [loft.id]);
+  const add = async (airbnbId, own, nightly, nights, fee) => {
+    const { rows } = await pool.query('INSERT INTO peer_listings (airbnb_id, name, property_id, is_own) VALUES ($1, $1, $2, $3) RETURNING id', [airbnbId, loft.id, own]);
+    await pool.query("INSERT INTO peer_price_history (listing_id, check_in, nights, kind, nightly) VALUES ($1, $2, $3, 'weekday', $4)", [rows[0].id, inDays(40), nights, nightly]);
+    await pool.query('INSERT INTO peer_cleaning_fees (listing_id, check_in, nights, fee) VALUES ($1, $2, 2, $3)', [rows[0].id, inDays(40), fee]);
+  };
+  await add('ours', true, 3250, 2, 500);
+  await add('long-stay', false, 3200, 5, 1000);
+  ai.setClientForTests({ beta: { messages: { create: async (params) => { calls.push({ params }); return says('## Do now\n- The loft: try {{The loft|3504}}.'); } } } });
+
+  const { body } = await agent.post('/api/revenue-advice').send({}).expect(200);
+  assert.equal(body.advice.text, '## Do now\n- The loft: try R3,504 on Airbnb (R2,700 in Smoobu).');
+  assert.match(calls[0].params.messages[0].content, /"our_asking_nightly": 3250/);
+  assert.match(calls[0].params.messages[0].content, /"competitors_median_asking_nightly": 3500/);
+
+  await pool.query("UPDATE revenue_advice SET facts = facts - 'price_basis'");
+  const old = await agent.get('/api/revenue-advice').expect(200);
+  assert.equal(old.body.advice, null, 'advice from before prices had one basis is not shown');
+});
+
 test('without an API key the page says so and nothing breaks', async () => {
   const { agent } = await setup();
   ai.setClientForTests(null);
