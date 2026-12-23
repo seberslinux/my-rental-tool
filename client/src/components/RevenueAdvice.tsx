@@ -119,6 +119,7 @@ export function RevenueAdvice({ propertyId = 0, folded = false }: {
           }
             {(open || !folded) && <p className="mt-2 text-[12px] text-[#717171]">
               Claude, {when(advice.at)}, from your bookings, rates and the competitors on Airbnb. Advice only: nothing was changed.
+              Airbnb prices are per night for a two-night stay, cleaning included.
             </p>}
           </> :
         folded ? null :

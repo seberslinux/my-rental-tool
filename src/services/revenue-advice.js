@@ -27,6 +27,8 @@
 
 const { getAll, getOne, run } = require('../db/database');
 const ai = require('./ai-assist');
+const comparable = require('../pricing/comparable');
+const { cleaningFees } = require('./peer-cleaning');
 
 /** The rest of this month and the four after it: far enough to still change a price. */
 const MONTHS_AHEAD = 5;
@@ -73,13 +75,55 @@ function nightsWithin(checkIn, checkOut, from, to) {
   return Math.max(0, Math.round((b - a) / 864e5));
 }
 
+const PRICE_BASIS = `asking prices: Airbnb, per night over ${comparable.DEFAULT_STAY_NIGHTS} nights, cleaning included; Smoobu rates: before markup and cleaning`;
+
+/**
+ * Airbnb quotes, each over its own number of nights, as one average per
+ * listing and month on the comparable basis. A listing with a five-night
+ * minimum is quoted with its cleaning fee spread over five nights, which
+ * would make it look cheaper than one quoted over two.
+ */
+function comparablePrices(quotes, feeOf = () => null) {
+  const groups = new Map();
+  for (const q of quotes) {
+    const c = comparable.fromQuote({ nightly: q.nightly, nights: q.nights, cleaning: feeOf(q.listing_id) });
+    if (!c) continue;
+    const key = `${q.listing_id}|${q.month}`;
+    if (!groups.has(key)) groups.set(key, { listing_id: q.listing_id, month: q.month, all: [] });
+    groups.get(key).all.push(c.comparable_gross_nightly);
+  }
+  return [...groups.values()].map(({ listing_id, month, all }) => ({ listing_id, month, nightly: Math.round(all.reduce((a, b) => a + b, 0) / all.length) }));
+}
+
+/**
+ * Claude names a price to try as {{House|3500}} or {{House|3300-3500}},
+ * always the Airbnb price. This writes it out with the rate to type into
+ * Smoobu, so that sum is never Claude's. A house whose markup or cleaning
+ * fee is not known gets the Airbnb price alone rather than a guess.
+ */
+function writePrices(text, houses) {
+  return String(text).replace(/\{\{([^{}|]*)\|([^{}]*)\}\}/g, (_, name, amounts) => {
+    const h = houses.find((x) => x.name.trim().toLowerCase() === name.trim().toLowerCase());
+    const prices = amounts.replace(/(\d)[ ,\u00a0](?=\d{3}(?!\d))/g, '$1').match(/\d+/g);
+    if (!prices) return amounts.trim();
+    const sign = !h || h.currency === 'ZAR' ? 'R' : `${h.currency} `;
+    const say = (list) => list.map((n) => `${sign}${Math.round(n).toLocaleString('en-US')}`).join(' to ');
+    const asked = prices.slice(0, 2).map(Number);
+    const airbnb = `${say(asked)} on Airbnb`;
+    if (!h || !(h.markup > 0) || h.cleaning == null) return airbnb;
+    const rates = asked.map((n) => Math.round(comparable.baseForComparable({ comparable: n, markupPercent: h.markup, cleaning: h.cleaning }) / 10) * 10);
+    return `${airbnb} (${say(rates)} in Smoobu)`;
+  });
+}
+
 /**
  * Everything Claude is told, per property and per month.
  *
- * Prices are compared like with like: `airbnb_asking` is what a guest
- * pays per night on Airbnb, read from Airbnb the same way for our own
- * listing and for every competitor. `base_rate` is the rate held in
- * Smoobu before any channel's markup, and is there for context only.
+ * Prices are compared like with like: the asking prices are what a guest
+ * pays per night on Airbnb over a two-night stay, cleaning included, for
+ * our own listing and for every competitor (src/pricing/comparable.js).
+ * `smoobu_rate_open_nights` is the rate held in Smoobu, before markup and
+ * cleaning, and is there for context only.
  */
 function buildFacts({
   properties = [], bookings = [], rates = [], blocks = [], listings = [],
@@ -91,6 +135,7 @@ function buildFacts({
 
   return {
     today,
+    price_basis: PRICE_BASIS,
     next_3_days: nextDays,
     months: windows.map((w) => ({ month: w.label, nights_left: w.nights })),
     holidays: holidays.map((h) => ({ name: h.name, where: h.label, from: h.start, to: h.end })),
@@ -106,7 +151,7 @@ function buildFacts({
         name: p.name,
         currency: p.base_currency || 'ZAR',
         sleeps: p.max_guests || null,
-        automatic_pricing: auto ? { mode: auto.mode, floor: auto.floor, ceiling: auto.ceiling } : 'off',
+        automatic_pricing: auto ? { mode: auto.mode, lowest_smoobu_rate: auto.floor, highest_smoobu_rate: auto.ceiling } : 'off',
         benchmark: bench ? bench.name : null,
         competitors_watched: others.length,
         months: windows.map((w) => {
@@ -158,7 +203,7 @@ function buildFacts({
             same_month_last_year: lyNights
               ? { occupancy_pct: pct(lyNights, lyDays), average_nightly: Math.round(lyRevenue / lyNights) }
               : null,
-            base_rate_open_nights: openPrices.length
+            smoobu_rate_open_nights: openPrices.length
               ? { average: Math.round(openPrices.reduce((a, b) => a + b, 0) / openPrices.length), lowest: Math.min(...openPrices), highest: Math.max(...openPrices) }
               : null,
             minimum_stay_open_nights: median(open.map((r) => Number(r.min_stay)).filter((x) => x > 0)),
@@ -213,7 +258,7 @@ async function gather(propertyIds, today, nextDays = null) {
   const lastYear = `${Number(today.slice(0, 4)) - 1}${today.slice(4, 7)}-01`;
   const quiet = (p) => p.catch((err) => { console.error('Revenue advice: a lookup failed —', err.message); return []; });
 
-  const [properties, bookings, rates, blocks, listings, peerCalendar, peerNewlyTaken, peerPrices, autoPricing] = await Promise.all([
+  const [properties, bookings, rates, blocks, listings, peerCalendar, peerNewlyTaken, quotes, autoPricing, fees] = await Promise.all([
     getAll('SELECT id, name, base_currency, max_guests FROM properties WHERE id = ANY($1) ORDER BY name', [propertyIds]),
     getAll(
       `SELECT property_id, check_in, check_out, status, price_per_night, created_at
@@ -238,16 +283,20 @@ async function gather(propertyIds, today, nextDays = null) {
       [propertyIds, today, end]
     )),
     quiet(getAll(
-      `SELECT q.listing_id, to_char(q.check_in, 'YYYY-MM') AS month, AVG(q.nightly) AS nightly
-         FROM (SELECT DISTINCT ON (h.listing_id, h.check_in, h.kind) h.listing_id, h.check_in, h.nightly
-                 FROM peer_price_history h JOIN peer_listings l ON l.id = h.listing_id AND l.active AND l.property_id = ANY($1)
-                WHERE h.check_in >= $2::date AND h.check_in < $3::date
-                ORDER BY h.listing_id, h.check_in, h.kind, h.quoted_at DESC) q
-        GROUP BY 1, 2`,
+      `SELECT DISTINCT ON (h.listing_id, h.check_in, h.kind) h.listing_id, to_char(h.check_in, 'YYYY-MM') AS month, h.nightly, h.nights
+         FROM peer_price_history h JOIN peer_listings l ON l.id = h.listing_id AND l.active AND l.property_id = ANY($1)
+        WHERE h.check_in >= $2::date AND h.check_in < $3::date
+        ORDER BY h.listing_id, h.check_in, h.kind, h.quoted_at DESC`,
       [propertyIds, today, end]
     )),
     quiet(getAll('SELECT property_id, mode, floor, ceiling FROM auto_pricing WHERE property_id = ANY($1)', [propertyIds])),
+    cleaningFees(propertyIds).catch((err) => { console.error('Revenue advice: cleaning fees failed —', err.message); return { byListing: new Map(), average: new Map() }; }),
   ]);
+
+  // The listing's own measured fee, else what its competitors charge.
+  const houseOf = new Map(listings.map((l) => [l.id, l.property_id]));
+  const feeOf = (id) => (fees.byListing.get(id) || {}).fee ?? (fees.average.get(houseOf.get(id)) || {}).average ?? null;
+  const peerPrices = comparablePrices(quotes, feeOf);
 
   let holidays = [];
   try {
@@ -276,7 +325,9 @@ You are given figures from the owner's own booking system and from Airbnb. Use o
 How to read the figures:
 - "next_3_days" is what the app already knows is waiting: "needs_doing" (a clean with nobody on it, a cleaner who has not answered, a house that will not be clean in time, a reported fault), arrivals and departures with the cleaner's status, how many guest conversations are waiting for a reply, and how many deposit balances are at risk. You cannot see the guest messages themselves, only the count.
 - "occupancy_pct" and "open_nights" are the owner's own bookings across all channels. "airbnb" figures are read from Airbnb calendars, where a night blocked by the host also counts as taken, for the owner's listing and competitors alike.
-- "our_asking_nightly" and the competitors' asking prices are what a guest pays per night on Airbnb, so they compare like with like. "base_rate_open_nights" is the owner's rate before a channel's markup and is lower than the Airbnb price by design; do not compare it with competitors' prices.
+- "our_asking_nightly" and the competitors' asking prices are what a guest pays per night on Airbnb over a two-night stay, cleaning included, so they compare like with like. Judge prices only from these.
+- "smoobu_rate_open_nights" and the "smoobu_rate" limits are the rates the owner types into Smoobu, before markup and cleaning. They are lower than the Airbnb price by design: never compare them with an Airbnb price, and never quote them.
+- "booked_average_nightly" and last year's "average_nightly" are what guests paid across all channels, over stays of any length. Compare them only with each other, never with an asking price.
 - "nights_newly_taken_last_14_days" shows whether bookings are coming in right now, for the owner and for competitors.
 - "same_month_last_year" is the owner's own result a year earlier, when it exists.
 - The first month listed is only the nights left in the current month.
@@ -317,14 +368,33 @@ One section per month given, with one line per house starting with "- ": occupan
 ## What I could not tell
 One or two lines starting with "- " on thin or missing data, only if it matters.
 
+Whenever you name a price to set, raise to, lower to or hold at, in any section, write the Airbnb price as {{House name|3500}}, or {{House name|3300-3500}} for a range, with the house's name exactly as given and plain digits. The app replaces it with the Airbnb price and the matching Smoobu rate, so add no currency sign, no "on Airbnb" and no Smoobu figure of your own. Write competitors' prices and other amounts normally, and say "on Airbnb" with an asking price.
+
 No preamble, no closing remarks, no tables. Write amounts with the currency sign and no decimals. Keep the whole answer under 450 words.`;
 
 const scopeKey = (propertyIds) => [...propertyIds].sort((a, b) => a - b).join(',');
 
 /** What Claude last said for these properties, if anything. */
 async function stored(propertyIds) {
-  const row = await getOne('SELECT advice, created_at FROM revenue_advice WHERE scope = $1', [scopeKey(propertyIds)]);
+  // Advice from before the figures had one stated basis is not shown: its
+  // prices could be read as Smoobu rates.
+  const row = await getOne("SELECT advice, created_at FROM revenue_advice WHERE scope = $1 AND facts->>'price_basis' = $2", [scopeKey(propertyIds), PRICE_BASIS]);
   return row ? { text: row.advice, at: row.created_at } : null;
+}
+
+/** What turning an Airbnb price into a Smoobu rate needs, per house. */
+async function pricedHouses(propertyIds) {
+  const rows = await getAll(
+    `SELECT p.name, COALESCE(p.base_currency, 'ZAR') AS currency, p.guest_markup_airbnb, l.id AS listing_id
+       FROM properties p LEFT JOIN peer_listings l ON l.property_id = p.id AND l.is_own AND l.active
+      WHERE p.id = ANY($1)`,
+    [propertyIds]
+  );
+  const fees = await cleaningFees(propertyIds);
+  return rows.map((r) => ({
+    name: r.name, currency: r.currency, markup: comparable.markupFor(r),
+    cleaning: (fees.byListing.get(r.listing_id) || {}).fee ?? null,
+  }));
 }
 
 /**
@@ -337,7 +407,8 @@ async function advise({ propertyIds, nextDays = null, today = new Date().toISOSt
   const prompt = `<figures>\n${JSON.stringify(facts, null, 1)}\n</figures>\n\nWrite the brief.`;
   // Five months of figures for several houses takes thought: high
   // effort, and longer than a guest reply is allowed to take.
-  const text = await ai.ask({ system: SYSTEM, prompt, effort: 'high', timeout: 240_000 });
+  const answer = await ai.ask({ system: SYSTEM, prompt, effort: 'high', timeout: 240_000 });
+  const text = writePrices(answer, await pricedHouses(propertyIds));
   await run(
     `INSERT INTO revenue_advice (scope, advice, question, facts, created_at) VALUES ($1, $2, '', $3, NOW())
      ON CONFLICT (scope) DO UPDATE SET advice = EXCLUDED.advice, question = '', facts = EXCLUDED.facts, created_at = NOW()`,
@@ -346,4 +417,4 @@ async function advise({ propertyIds, nextDays = null, today = new Date().toISOSt
   return stored(propertyIds);
 }
 
-module.exports = { buildFacts, gather, advise, stored, monthWindows, nightsWithin, nextDaysFrom, SYSTEM };
+module.exports = { buildFacts, comparablePrices, writePrices, gather, advise, stored, monthWindows, nightsWithin, nextDaysFrom, SYSTEM };

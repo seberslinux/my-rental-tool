@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildFacts, monthWindows, nightsWithin } = require('../src/services/revenue-advice');
+const { buildFacts, comparablePrices, writePrices, monthWindows, nightsWithin } = require('../src/services/revenue-advice');
 
 /**
  * The figures Claude is shown. If these are wrong the advice is wrong
@@ -61,7 +61,7 @@ test('a month: our bookings, last year, and the competitors side by side', () =>
   const house = facts.properties[0];
   assert.equal(house.benchmark, "Tal's house");
   assert.equal(house.competitors_watched, 3);
-  assert.deepEqual(house.automatic_pricing, { mode: 'suggest', floor: 2000, ceiling: 6000 });
+  assert.deepEqual(house.automatic_pricing, { mode: 'suggest', lowest_smoobu_rate: 2000, highest_smoobu_rate: 6000 });
 
   const feb = house.months.find((m) => m.month === 'February 2027');
   assert.equal(feb.booked_nights, 4, 'the cancelled booking does not count');
@@ -71,7 +71,7 @@ test('a month: our bookings, last year, and the competitors side by side', () =>
   assert.equal(feb.booked_revenue, 12000);
   assert.equal(feb.nights_booked_in_last_14_days, 4);
   assert.deepEqual(feb.same_month_last_year, { occupancy_pct: 50, average_nightly: 2500 });
-  assert.deepEqual(feb.base_rate_open_nights, { average: 2600, lowest: 2400, highest: 2800 }, 'only nights still open');
+  assert.deepEqual(feb.smoobu_rate_open_nights, { average: 2600, lowest: 2400, highest: 2800 }, 'only nights still open');
   assert.equal(feb.minimum_stay_open_nights, 2);
 
   assert.equal(feb.airbnb.our_nights_taken_pct, 25);
@@ -109,4 +109,27 @@ test('the next three days: what is waiting, with no guest names', () => {
   assert.equal(out.guest_conversations_waiting_for_a_reply, 2);
   assert.equal(out.money_at_risk, 1);
   assert.doesNotMatch(JSON.stringify(out), /Gore|Guestson|Sandra|Later/, 'no guest names');
+});
+
+test('quotes over different stays are put on the same two nights', () => {
+  const fees = { 10: 500, 11: 1000 };
+  const prices = comparablePrices([
+    { listing_id: 10, month: '2027-02', nightly: 3250, nights: 2 },
+    { listing_id: 11, month: '2027-02', nightly: 3200, nights: 5 },
+  ], (id) => fees[id] ?? null);
+  assert.deepEqual(prices, [
+    { listing_id: 10, month: '2027-02', nightly: 3250 },
+    { listing_id: 11, month: '2027-02', nightly: 3500 },
+  ], 'the five-night quote looked cheaper only because its cleaning was spread further');
+});
+
+test('a price to try is written with the rate to type into Smoobu', () => {
+  const houses = [
+    { name: 'Hill Top Lodge', currency: 'ZAR', markup: 20.5, cleaning: 500 },
+    { name: 'New House', currency: 'ZAR', markup: 0, cleaning: null },
+  ];
+  assert.equal(writePrices('- February: raise to {{Hill Top Lodge|3504}}.', houses), '- February: raise to R3,504 on Airbnb (R2,700 in Smoobu).');
+  assert.equal(writePrices('{{hill top lodge|R3,300-3,504}}', houses), 'R3,300 to R3,504 on Airbnb (R2,530 to R2,700 in Smoobu)');
+  assert.equal(writePrices('{{New House|3000}}', houses), 'R3,000 on Airbnb', 'no guess without a markup and cleaning fee');
+  assert.equal(writePrices('{{Elsewhere|3000}} and R4,000', houses), 'R3,000 on Airbnb and R4,000');
 });
