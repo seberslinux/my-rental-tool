@@ -483,7 +483,7 @@ export function App() {
       case 'users':
         return 'Users';
       case 'smoobu':
-        return 'Smoobu';
+        return 'Smoobu connection';
       case 'todo':
         return 'To do';
       case 'rates':
@@ -748,7 +748,7 @@ export function App() {
           onEditCosts={(id) => { setCostsFor(id); goTo('money-costs', 'monthly-costs'); }}
           onChanged={loadCalendarData} />
         }
-        {activeTab === 'users' && <UsersPage />}
+        {activeTab === 'users' && <UsersPage isAdmin={userRole === 'admin'} houses={properties.map((p) => ({ id: p.id, name: p.name }))} />}
         {activeTab === 'todo' && <TodoPage propertyId={globalPropertyFilter} houses={properties} />}
         {activeTab.startsWith('rates') && pricingHouse &&
         <RatesPage
@@ -789,7 +789,7 @@ export function App() {
             setCleaningVersion((v) => v + 1);
           }} />
         }
-        {activeTab === 'smoobu' && <SmoobuConnectionPage isAdmin={userRole === 'admin'} />}
+        {activeTab === 'smoobu' && <SmoobuConnectionPage isAdmin={userRole === 'admin'} onChanged={loadData} />}
         {activeTab === 'settings' &&
         <SettingsPage
           onNavigate={setActiveTab}

@@ -57,7 +57,8 @@ router.get('/smoobu-key', async (req, res) => {
       [req.user.id]
     );
     const connected = !!(user && user.smoobu_api_key_encrypted && user.smoobu_api_key_iv);
-    res.json({ connected });
+    // Without a key of their own, everybody works through the server's.
+    res.json({ connected, shared: !!process.env.SMOOBU_API_KEY });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
