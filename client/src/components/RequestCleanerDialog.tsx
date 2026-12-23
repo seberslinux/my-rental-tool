@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { date as prettyDay } from './PricingParts';
+import { BTN, BTN_MAIN, date as prettyDay, send as call } from './PricingParts';
 
 /**
  * Ask one named cleaner to come, from wherever you happen to be.
@@ -14,6 +14,9 @@ import { date as prettyDay } from './PricingParts';
  * is theirs to give. The job is created pending, and the server words the
  * message as a request rather than an instruction when the day is not one
  * of theirs.
+ *
+ * It does say when somebody else already has that clean. From a person's
+ * page you cannot see the day, and two people at one house are both paid.
  */
 
 const REASONS = [
@@ -45,27 +48,34 @@ export function RequestCleanerDialog({
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  /** Who already has this clean, once the server has said so. */
+  const [coming, setComing] = useState<{job_id: number;name: string;can_change: boolean;}[]>([]);
+  // Another house or day is another question.
+  useEffect(() => { setComing([]); setError(''); }, [propertyId, date]);
 
-  const send = async () => {
+  const said = `${cleaner.name} has been asked about ${prettyDay(date || '2000-01-01', true)}.`;
+  const send = async (second = false) => {
     if (!propertyId || !date) return;
     setBusy(true);
     setError('');
-    const res = await fetch('/api/cleaners/jobs/assign', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({
-        cleaner_id: cleaner.id, property_id: propertyId,
-        cleaning_date: date, reason, note,
-      }),
+    const r = await call('/api/cleaners/jobs/assign', 'POST', {
+      cleaner_id: cleaner.id, property_id: propertyId,
+      cleaning_date: date, reason, note, second,
     });
     setBusy(false);
-    if (!res.ok) {
-      setError((await res.json().catch(() => ({}))).error || 'Could not send that');
-      return;
-    }
-    onDone(`${cleaner.name} has been asked about ${prettyDay(date, true)}.`);
+    if (r.coming) { setComing(r.coming); return; }
+    if (r.error) { setError(r.error); return; }
+    onDone(second ? `${said} ${names} still ${coming.length > 1 ? 'come' : 'comes'} too.` : said);
   };
+  const swap = async () => {
+    setBusy(true);
+    setError('');
+    const r = await call(`/api/cleaners/jobs/${coming[0].job_id}/cleaner`, 'PUT', { cleaner_id: cleaner.id, note });
+    setBusy(false);
+    if (r.error) { setError(r.error); return; }
+    onDone(`${said} ${names} has been told not to come.`);
+  };
+  const names = coming.map((c) => c.name).join(' and ');
 
   return (
     <>
@@ -125,16 +135,29 @@ export function RequestCleanerDialog({
 
         {error && <p className="mt-2 text-[13px] text-[#991B1B]">{error}</p>}
 
-        <button
-          onClick={send}
-          disabled={busy || !propertyId || !date}
-          className="mt-4 w-full h-[44px] rounded-[8px] bg-[#222222] text-white text-[14px] font-semibold disabled:opacity-40">
-          {busy ? 'Sending…' : 'Send the request'}
-        </button>
-        <p className="mt-2 text-[12px] text-[#717171]">
-          They can accept or decline. If the day is not one of theirs, it is
-          worded as a request.
-        </p>
+        {coming.length > 0 ?
+        <div role="alertdialog" aria-label={`${names} already ${coming.length > 1 ? 'have' : 'has'} this clean`} className="mt-4 rounded-[8px] bg-[#F7F7F7] p-3.5">
+            <p className="text-[15px] font-semibold text-[#222222]">{names} already {coming.length > 1 ? 'have' : 'has'} this clean</p>
+            <p className="mt-1 text-[13px] leading-[19px] text-[#666666]">Nothing has been sent yet.</p>
+            <div className="flex flex-wrap gap-2 mt-3">
+              {coming.length === 1 && coming[0].can_change &&
+              <button type="button" disabled={busy} onClick={swap} className={BTN_MAIN}>{cleaner.name} instead of {names}</button>}
+              <button type="button" disabled={busy} onClick={() => send(true)} className={BTN}>Send both</button>
+              <button type="button" disabled={busy} onClick={() => setComing([])} className={BTN}>Cancel</button>
+            </div>
+          </div> :
+        <>
+          <button
+            onClick={() => send()}
+            disabled={busy || !propertyId || !date}
+            className="mt-4 w-full h-[44px] rounded-[8px] bg-[#222222] text-white text-[14px] font-semibold disabled:opacity-40">
+            {busy ? 'Sending…' : 'Send the request'}
+          </button>
+          <p className="mt-2 text-[12px] text-[#717171]">
+            They can accept or decline. If the day is not one of theirs, it is
+            worded as a request.
+          </p>
+        </>}
       </div>
     </>);
 
