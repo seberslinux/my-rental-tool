@@ -25,7 +25,7 @@ function scrub(value, key = '') {
   return value;
 }
 
-const ISSUE_FIELDS = ['id', 'property_id', 'property_name', 'title', 'description', 'category', 'status', 'priority', 'reported_date', 'resolved_date', 'cost', 'assigned_to'];
+const ISSUE_FIELDS = ['id', 'property_id', 'property_name', 'title', 'description', 'category', 'status', 'priority', 'reported_date', 'resolved_date', 'cost', 'assigned_to', 'due_date', 'reported_by'];
 const issueOf = (i) => Object.fromEntries(ISSUE_FIELDS.filter((k) => i[k] !== undefined).map((k) => [k, i[k]]));
 
 function registerOperations({ tool, call, ok, qs, read }) {
@@ -48,7 +48,7 @@ function registerOperations({ tool, call, ok, qs, read }) {
 
   tool('list_maintenance', {
     title: 'Maintenance issues',
-    description: 'Maintenance issues on your properties, most urgent first: title, description, category, status (open, in_progress, resolved), priority (urgent, high, medium, low), cost, who it is assigned to, reported and resolved dates.',
+    description: 'Maintenance issues on your properties, most urgent first: title, description, category, status (open, in_progress, resolved), priority (urgent, high, medium, low), cost, who fixes it (assigned_to) and by when (due_date), who reported it, reported and resolved dates.',
     inputSchema: {
       property_id: z.number().int().optional(),
       status: z.enum(['open', 'in_progress', 'resolved']).optional(),
@@ -67,20 +67,20 @@ function registerOperations({ tool, call, ok, qs, read }) {
       property_id: z.number().int(), title: z.string().trim().min(1).max(200),
       description: z.string().max(2000).optional(), category: z.string().max(60).optional().describe('Default General'),
       priority: z.enum(['urgent', 'high', 'medium', 'low']).optional().describe('Default medium'),
-      cost: z.number().min(0).optional(), assigned_to: z.string().max(120).optional(),
+      cost: z.number().min(0).optional(), assigned_to: z.string().max(120).optional(), due_date: z.string().optional().describe('By when, YYYY-MM-DD'),
     },
     annotations: record,
   }, async (a, extra) => ok(issueOf(await call(extra, { method: 'POST', url: '/api/maintenance', body: a }))));
 
   tool('update_maintenance', {
     title: 'Update a maintenance issue',
-    description: 'Changes a maintenance issue: its status (resolved records today as the resolved date), priority, title, description, cost or who it is assigned to. Fields left out are unchanged.',
+    description: 'Changes a maintenance issue: its status (resolved records today as the resolved date), priority, title, description, cost, who fixes it or by when. Fields left out are unchanged.',
     inputSchema: {
       id: z.number().int(),
       status: z.enum(['open', 'in_progress', 'resolved']).optional(),
       priority: z.enum(['urgent', 'high', 'medium', 'low']).optional(),
       title: z.string().trim().min(1).max(200).optional(), description: z.string().max(2000).optional(),
-      category: z.string().max(60).optional(), cost: z.number().min(0).optional(), assigned_to: z.string().max(120).optional(),
+      category: z.string().max(60).optional(), cost: z.number().min(0).optional(), assigned_to: z.string().max(120).optional(), due_date: z.string().optional().describe('By when, YYYY-MM-DD; empty clears it'),
     },
     annotations: { ...record, idempotentHint: true },
   }, async ({ id, status, ...fields }, extra) => {

@@ -325,7 +325,7 @@ async function seedCleaners([hilltop, loft]) {
 
   await pool.query('DELETE FROM maintenance_issues');
   await pool.query(
-    `INSERT INTO maintenance_issues (property_id, title, description, category, priority, reported_date, assigned_to)
+    `INSERT INTO maintenance_issues (property_id, title, description, category, priority, reported_date, reported_by)
      VALUES ($1, 'Shower head dripping', 'Steady drip, worse in the morning', 'Plumbing', 'medium', $2, 'Jane')`,
     [hilltop, day(-3)]
   );

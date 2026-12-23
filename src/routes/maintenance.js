@@ -23,6 +23,9 @@ function addPropertyFilter(propIds, column, params) {
   return ` AND ${column} IN (${placeholders})`;
 }
 
+/** A "by when" that is given but is not a day. Empty clears it. */
+const badDate = (v) => Boolean(v) && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v)));
+
 // Priority ordering for sorting: urgent first
 const PRIORITY_ORDER = { urgent: 0, high: 1, medium: 2, low: 3 };
 
@@ -124,18 +127,19 @@ router.get('/:id', async (req, res) => {
 // POST /maintenance — create issue
 router.post('/', async (req, res) => {
   try {
-    const { property_id, title, description, category, priority, cost, assigned_to } = req.body;
+    const { property_id, title, description, category, priority, cost, assigned_to, due_date } = req.body;
 
     if (!property_id || !title) {
       return res.status(400).json({ error: 'property_id and title are required' });
     }
     if (denyIfOutOfScope(req, res, property_id)) return;
+    if (badDate(due_date)) return res.status(400).json({ error: 'The date looks like 2026-12-25' });
 
     const reported_date = new Date().toISOString().split('T')[0];
 
     const result = await run(`
-      INSERT INTO maintenance_issues (property_id, title, description, category, priority, cost, assigned_to, reported_date)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id
+      INSERT INTO maintenance_issues (property_id, title, description, category, priority, cost, assigned_to, reported_date, due_date, reported_by)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '') RETURNING id
     `, [
       property_id,
       title,
@@ -144,7 +148,8 @@ router.post('/', async (req, res) => {
       priority || 'medium',
       cost || 0,
       assigned_to || '',
-      reported_date
+      reported_date,
+      due_date || ''
     ]);
 
     const issue = await getOne(`
@@ -168,7 +173,9 @@ router.put('/:id', async (req, res) => {
     if (denyIfOutOfScope(req, res, existing.property_id)) return;
     if (req.body.property_id !== undefined && denyIfOutOfScope(req, res, req.body.property_id)) return;
 
-    const fields = ['property_id', 'title', 'description', 'category', 'status', 'priority', 'reported_date', 'resolved_date', 'cost', 'assigned_to'];
+    if (badDate(req.body.due_date)) return res.status(400).json({ error: 'The date looks like 2026-12-25' });
+
+    const fields = ['property_id', 'title', 'description', 'category', 'status', 'priority', 'reported_date', 'resolved_date', 'cost', 'assigned_to', 'due_date'];
     const updates = [];
     const params = [];
 

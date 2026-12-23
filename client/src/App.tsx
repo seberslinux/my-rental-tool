@@ -743,7 +743,7 @@ export function App() {
           onOpenRates={(id) => { setRatesProperty(id); setActiveTab('rates'); }} />
         }
         {activeTab === 'users' && <UsersPage />}
-        {activeTab === 'todo' && <TodoPage propertyId={globalPropertyFilter} />}
+        {activeTab === 'todo' && <TodoPage propertyId={globalPropertyFilter} houses={properties} />}
         {activeTab.startsWith('rates') && pricingHouse &&
         <RatesPage
           key={`${pricingHouse.id}:${activeTab}`}

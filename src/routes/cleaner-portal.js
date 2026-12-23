@@ -603,7 +603,7 @@ router.post('/maintenance', requireCleaner, async (req, res) => {
   if (!access) return res.status(403).json({ error: 'No access to this property' });
   const today = new Date().toISOString().split('T')[0];
   const result = await run(
-    'INSERT INTO maintenance_issues (property_id, title, description, category, priority, reported_date, assigned_to) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
+    'INSERT INTO maintenance_issues (property_id, title, description, category, priority, reported_date, reported_by, assigned_to) VALUES ($1, $2, $3, $4, $5, $6, $7, \'\') RETURNING id',
     [property_id, title, description || '', category || 'General', priority || 'medium', today, req.cleaner.name]
   );
   const property = await getOne('SELECT name FROM properties WHERE id = $1', [property_id]);

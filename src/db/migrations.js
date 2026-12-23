@@ -653,6 +653,21 @@ async function runMigrations() {
     ['pin', 'TEXT'],
   ]);
 
+  // Who reported it used to be kept in assigned_to, which left nowhere to
+  // say who fixes it. Every new row gets a reported_by, so a row without
+  // one is from before and is moved over once.
+  await alterColumns('maintenance_issues', [
+    ['reported_by', 'TEXT'],
+    ['due_date', "TEXT DEFAULT ''"],
+  ]);
+  await pool.query(`
+    UPDATE maintenance_issues m SET
+      reported_by = CASE WHEN c.id IS NULL THEN '' ELSE m.assigned_to END,
+      assigned_to = CASE WHEN c.id IS NULL THEN m.assigned_to ELSE '' END
+    FROM maintenance_issues x LEFT JOIN LATERAL (SELECT id FROM cleaners WHERE TRIM(name) = TRIM(x.assigned_to) LIMIT 1) c ON TRUE
+    WHERE x.id = m.id AND m.reported_by IS NULL
+  `);
+
   await alterColumns('inventory_checklists', [
     ['item_type', "TEXT DEFAULT 'task'"],
   ]);

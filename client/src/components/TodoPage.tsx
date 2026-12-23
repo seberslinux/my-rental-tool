@@ -1,501 +1,245 @@
-import React, { useEffect, useState } from 'react';
-import { Wrench, MessageSquare, ShoppingCart, Check, AlertCircle, RefreshCw, Plus, X, Share2 } from 'lucide-react';
-import { apiGet, Unauthorized } from '../data/session';
+import React, { useState } from 'react';
+import { useLoad } from '../data/direct';
+import { Booking, bookings, dateKey } from '../data/properties';
+import { dayName } from './CleanersPage';
+import { Icon, IconName } from './Icon';
+import { Group } from './MenuList';
+import { Amount, BTN, BTN_MAIN, Chips, Field, INPUT, NOTE, PAGE, Row, Said, cash, date, send } from './PricingParts';
 
 /**
- * The list of things to do.
+ * To do: what is broken, what somebody noted, and what to buy.
  *
- * There was nowhere to read any of it. `/api/maintenance` has had list,
- * resolve and delete since it was written and nothing in this app ever
- * called them — reported things surfaced only as at most five rows in
- * "Needs you" on Home, open ones only, behind a View button that did
- * nothing. So a sixth report was invisible, a resolved one left no
- * trace, and the one affordance was a no-op.
- *
- * ## Why the kinds sit in one list
- *
- * The cleaner's app asks them to choose: Broken, Supplies, Anything.
- * That choice is a routing decision the backend needs — supplies go on a
- * shopping list, faults go in the maintenance table — and it is of no
- * interest to the person reading. They are asking one question, "what is
- * outstanding", and three lists is three places to ask it.
- *
- * They are still labelled and filterable, because a broken geyser and a
- * request for bin liners want different reactions and get dealt with on
- * different trips. Labelled, not separated.
- *
- * ## What is deliberately not here
- *
- * "Needs you" on Home stays where it is. Those rows are derived — an
- * unstaffed checkout, a cleaner who has not answered — and are not
- * things you tick off: they resolve when you assign somebody, and a Done
- * button on one would be a lie. This page is the things that are
- * records: somebody wrote them down, somebody closes them.
- *
- * ## Done is kept
- *
- * Nothing written down disappears. A resolved fault and a bought item
- * move to Done rather than vanishing, because "did anybody deal with
- * that" is the next question and the old screen could not answer it.
+ * Faults and notes are kept in one table and supplies in another, but
+ * whoever reads this asks one question: what is still open. Nothing
+ * written down disappears: what is dealt with moves to Done.
  */
 
 type Kind = 'broken' | 'note' | 'supply';
-
-interface Report {
-  key: string;
-  id: number;
-  kind: Kind;
-  open: boolean;
-  title: string;
-  detail: string;
-  property: string;
-  property_id: number;
-  who: string | null;
-  /** YYYY-MM-DD, for sorting and for saying when. */
-  date: string;
-}
+type House = { id: number; name: string };
 
 interface Issue {
-  id: number;property_id: number;property_name: string;title: string;
-  description: string;category: string;status: string;
-  reported_date: string;assigned_to: string | null;
+  id: number; property_id: number; property_name: string; title: string; description: string | null; category: string; status: string;
+  reported_date: string; resolved_date: string | null; cost: number | null; assigned_to: string | null; reported_by: string | null; due_date: string | null;
 }
-
 interface Supply {
-  id: number;property_id: number;property: string;item_name: string;
-  quantity: number;unit: string;notes: string;status: string;
-  created_at: string;added_by_name: string | null;
+  id: number; property_id: number; property: string; item_name: string; quantity: number; unit: string | null; notes: string | null; status: string;
+  created_at: string; purchased_at: string | null; added_by_name: string | null;
+}
+interface Item {
+  key: string; id: number; kind: Kind; open: boolean; title: string; detail: string; house: string; houseId: number;
+  by: string; since: string; doneOn: string; who: string; due: string; cost: number;
 }
 
-/** A timestamp or a date string, as YYYY-MM-DD. */
-const day = (v: string) => String(v || '').slice(0, 10);
-
-const pretty = (d: string) => {
-  if (!d) return '';
-  const parsed = new Date(`${d}T00:00:00`);
-  if (isNaN(parsed.getTime())) return '';
-  return parsed.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short' });
+const FIRST_DONE = 5;
+const day = (v: string | null) => String(v || '').slice(0, 10);
+const LOOK: Record<Kind, { icon: IconName; tint: string; settle: string; done: string }> = {
+  broken: { icon: 'wrench', tint: 'bg-[#FAEEDA] text-[#7A470A]', settle: 'Mark as fixed', done: 'fixed' },
+  note: { icon: 'msg', tint: 'bg-[#F0F0F0] text-[#5A5A5A]', settle: 'Mark as read', done: 'read' },
+  supply: { icon: 'cart', tint: 'bg-[#E6F1FB] text-[#14518A]', settle: 'Mark as bought', done: 'bought' },
 };
+const Mark = ({ item }: { item: Item }) =>
+<span className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${item.open ? LOOK[item.kind].tint : 'bg-[#EAF4F0] text-[#0B5C47]'}`}><Icon name={item.open ? LOOK[item.kind].icon : 'check'} size={17} /></span>;
 
-/**
- * What closing one is called, said as an instruction.
- *
- * "Bought" sitting beside an item reads as a label saying it already has
- * been — the row states a fact and the button appears to state another,
- * so the one thing on the row you can actually press looks like the one
- * thing you cannot. Every one of these is now something to do rather
- * than something that is already true.
- *
- * Worded per kind because "mark as done" fits none of them well: an item
- * is bought, a fault is fixed, and a note is only ever read.
- */
-const SETTLE: Record<Kind, string> = {
-  broken: 'Mark as fixed',
-  note: 'Mark as read',
-  supply: 'Mark as bought',
-};
+const fromIssue = (i: Issue): Item => ({
+  key: `i${i.id}`, id: i.id, kind: i.category === 'Note from cleaner' ? 'note' : 'broken', open: i.status !== 'resolved',
+  title: i.title.trim(), detail: (i.description || '').trim(), house: i.property_name, houseId: i.property_id, by: (i.reported_by || '').trim(),
+  since: day(i.reported_date), doneOn: day(i.resolved_date), who: i.assigned_to || '', due: day(i.due_date), cost: Number(i.cost) || 0,
+});
+const fromSupply = (s: Supply): Item => ({
+  key: `s${s.id}`, id: s.id, kind: 'supply', open: s.status !== 'purchased', title: s.item_name.trim(),
+  detail: [Number(s.quantity) > 1 ? `${Number(s.quantity)} ${s.unit || ''}`.trim() : '', s.notes].filter(Boolean).join(', '),
+  house: s.property, houseId: s.property_id, by: (s.added_by_name || '').trim(), since: day(s.created_at), doneOn: day(s.purchased_at), who: '', due: '', cost: 0,
+});
 
-const LOOK: Record<Kind, {Icon: any;label: string;tint: string}> = {
-  broken: { Icon: Wrench, label: 'Broken', tint: 'bg-[#E8913A1A] text-[#E8913A]' },
-  note: { Icon: MessageSquare, label: 'Note', tint: 'bg-[#6B7B8D1A] text-[#6B7B8D]' },
-  supply: { Icon: ShoppingCart, label: 'Supplies', tint: 'bg-[#00A6991A] text-[#00A699]' },
-};
+/** The next guest to arrive at a house: the reason to have it fixed by then. */
+function nextGuest(houseId: number): Booking | undefined {
+  const now = dateKey(new Date());
+  return bookings.filter((b) => b.propId === houseId && b.type !== 'blocked' && dateKey(b.checkIn) >= now).
+  sort((a, b) => +a.checkIn - +b.checkIn)[0];
+}
 
-/** What the Add form is holding, before it is sent. */
-const BLANK = { kind: 'supply' as Kind, property_id: 0, title: '', detail: '' };
-
-export function TodoPage({ propertyId = 0 }: {
-  /** The property filter in the top nav. 0 is every property. */
+export function TodoPage({ propertyId = 0, houses }: {
+  /** The house picked at the top. 0 is every house. */
   propertyId?: number;
+  houses: (House & { checkInTime: string })[];
 }) {
-  const [reports, setReports] = useState<Report[]>([]);
-  const [properties, setProperties] = useState<{id: number;name: string;}[]>([]);
-  const [showDone, setShowDone] = useState(false);
-  // null is every kind. A single value rather than a set: the reason to
-  // filter here is "I am going to the shops" or "I am fixing things",
-  // and those are one errand at a time.
-  const [kindFilter, setKindFilter] = useState<Kind | null>(null);
+  const issues = useLoad<Issue[]>('/api/maintenance');
+  const supplies = useLoad<Supply[]>('/api/supplies');
+  const [kind, setKind] = useState<Kind | 'all'>('all');
+  // undefined until something is tapped: a single open fault starts open.
+  const [picked, setPicked] = useState<string | undefined>();
+  const [limit, setLimit] = useState(FIRST_DONE);
   const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState(BLANK);
-  const [saving, setSaving] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [failed, setFailed] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [done, setDone] = useState('');
+  const load = () => { issues.load(); supplies.load(); };
 
-  const load = async () => {
-    try {
-      // Two tables, because they are genuinely two things — but one
-      // request each and one list out, so the page cannot show a fault
-      // and a supply as of different moments.
-      const [issues, supplies, props] = await Promise.all([
-        apiGet<Issue[]>('/api/maintenance'),
-        apiGet<Supply[]>('/api/supplies'),
-        // For the Add form. Already scoped by the server, so this is
-        // also the answer to "which properties may I add against".
-        apiGet<{id: number;name: string;}[]>('/api/properties'),
-      ]);
-      setProperties(props || []);
+  if (issues.failed || supplies.failed) return <div className={`${PAGE} flex items-center gap-3`}><p className={`${NOTE} flex-1`}>Could not read the list just now.</p><button type="button" onClick={load} className={BTN}>Try again</button></div>;
+  if (!issues.data || !supplies.data) return <div className={PAGE}><p role="status" className={NOTE}>Reading the list…</p></div>;
 
-      const fromIssues: Report[] = (issues || []).map((i) => ({
-        key: `issue:${i.id}`,
-        id: i.id,
-        // The cleaner's "Anything" tab rides the maintenance route with
-        // its own category, so this is the only thing telling a note
-        // apart from a fault.
-        kind: i.category === 'Note from cleaner' ? 'note' : 'broken',
-        open: i.status !== 'resolved',
-        title: i.title,
-        detail: i.description || '',
-        property: i.property_name,
-        property_id: i.property_id,
-        who: i.assigned_to || null,
-        date: day(i.reported_date),
-      }));
+  const mine = [...issues.data.map(fromIssue), ...supplies.data.map(fromSupply)].filter((r) => !propertyId || r.houseId === propertyId);
+  const inKind = mine.filter((r) => kind === 'all' || r.kind === kind);
+  // Broken things first, then the newest.
+  const open = inKind.filter((r) => r.open).sort((a, b) => Number(b.kind === 'broken') - Number(a.kind === 'broken') || b.since.localeCompare(a.since));
+  const past = inKind.filter((r) => !r.open).sort((a, b) => (b.doneOn || b.since).localeCompare(a.doneOn || a.since));
+  const faults = open.filter((r) => r.kind === 'broken');
+  const shownOpen = picked === undefined && faults.length === 1 ? faults[0].key : picked;
 
-      const fromSupplies: Report[] = (supplies || []).map((s) => ({
-        key: `supply:${s.id}`,
-        id: s.id,
-        kind: 'supply',
-        open: s.status !== 'purchased',
-        title: s.item_name,
-        detail: [
-          Number(s.quantity) > 1 ? `${Number(s.quantity)} ${s.unit || ''}`.trim() : '',
-          s.notes,
-        ].filter(Boolean).join(' · '),
-        property: s.property,
-        property_id: s.property_id,
-        who: s.added_by_name,
-        date: day(s.created_at),
-      }));
-
-      setReports(
-        [...fromIssues, ...fromSupplies].sort((a, b) => b.date.localeCompare(a.date))
-      );
-      setFailed(false);
-    } catch (e) {
-      // A 401 has already sent us back to the sign-in screen. Anything
-      // else means we do not know what has been reported, which is not
-      // the same as nothing having been.
-      if (!(e instanceof Unauthorized)) setFailed(true);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => { load(); }, []);
-
-  /**
-   * Deal with it — resolve a fault, tick off an item.
-   *
-   * Both end the same way: the row moves to Done and stays readable
-   * there. Neither deletes anything.
-   */
-  const settle = async (r: Report) => {
-    setBusy(r.key);
-    setError('');
-    const url = r.kind === 'supply' ?
-    `/api/supplies/${r.id}/purchased` :
-    `/api/maintenance/${r.id}/resolve`;
-    const res = await fetch(url, { method: 'PATCH', credentials: 'same-origin' });
-    setBusy(null);
-    if (!res.ok) {
-      setError((await res.json().catch(() => ({}))).error || 'Could not update that');
-      return;
-    }
+  const act = async (key: string, said: string, url: string, method: string, body?: unknown) => {
+    setBusy(key); setError(''); setDone('');
+    const r = await send(url, method, body);
+    setBusy('');
+    if (r.error) { setError(r.error); return false; }
+    setDone(said);
     load();
+    return true;
   };
+  const settle = (r: Item) => act(r.key, `${r.title}: ${LOOK[r.kind].done}.${r.kind === 'broken' ? ' Tap it under Done to add what it cost.' : ''}`,
+  r.kind === 'supply' ? `/api/supplies/${r.id}/purchased` : `/api/maintenance/${r.id}/resolve`, 'PATCH');
+  const change = (r: Item, said: string, body: unknown) => act(r.key, said, `/api/maintenance/${r.id}`, 'PUT', body);
 
-  /**
-   * Write one down yourself.
-   *
-   * Everything here arrived from a cleaner, because asking was only ever
-   * built into their app — an owner who notices the coffee is finished
-   * had to tell somebody to report it. Which of the two tables it lands
-   * in follows from the kind, exactly as it does on the cleaner's side.
-   */
-  const add = async () => {
-    if (!draft.title.trim() || !draft.property_id) return;
-    setSaving(true);
-    setError('');
-    const [url, body] = draft.kind === 'supply' ?
-    ['/api/supplies', { property_id: draft.property_id, item_name: draft.title, notes: draft.detail }] :
-    ['/api/maintenance', {
-      property_id: draft.property_id,
-      title: draft.title,
-      description: draft.detail,
-      // The same categories the cleaner's app writes, so a thing an
-      // owner adds and the same thing a cleaner reports read alike.
-      category: draft.kind === 'note' ? 'Note from cleaner' : 'Reported by cleaner',
-      priority: draft.kind === 'note' ? 'low' : 'medium',
-    }];
-
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify(body),
-    });
-    setSaving(false);
-    if (!res.ok) {
-      setError((await res.json().catch(() => ({}))).error || 'Could not add that');
-      return;
-    }
-    // Keep the kind and the property: adding three things for one
-    // property is the normal case, and re-picking both each time is the
-    // fastest way to make somebody stop using the form.
-    setDraft({ ...draft, title: '', detail: '' });
-    setAdding(false);
-    load();
-  };
-
-  /**
-   * Hand the list to somebody.
-   *
-   * A shopping list that lives only in an app is a list you read off a
-   * screen in an aisle. The useful thing is getting it out — into a
-   * WhatsApp message to whoever is going, or a note on the way.
-   *
-   * It shares what is on screen, filters and all. That is the point:
-   * pick Supplies, pick a property if you like, share exactly that.
-   *
-   * navigator.share first, because on a phone it opens the sheet that
-   * has Copy in it anyway. A cancelled share is not a failure and must
-   * not fall through to quietly copying instead — the only reason to
-   * cancel is not wanting it.
-   */
   const share = async () => {
-    const heading = [
-      kindFilter ? LOOK[kindFilter].label : 'To do',
-      propertyId ? (properties.find((p) => p.id === propertyId) || {}).name : null,
-    ].filter(Boolean).join(' · ');
-
     const text = [
-      heading,
-      ...shown.map((r) => [
-        `• ${r.title}`,
-        // The property only when the list spans more than one, or every
-        // line carries the same name for nothing.
-        !propertyId && r.property ? `(${r.property})` : '',
-        r.detail ? `— ${r.detail}` : '',
-      ].filter(Boolean).join(' ')),
-    ].join('\n');
-
+    [{ all: 'To do', broken: 'Broken', note: 'Notes', supply: 'Supplies' }[kind], propertyId && houses.find((h) => h.id === propertyId)?.name].filter(Boolean).join(', '),
+    ...open.map((r) => [`• ${r.title}`, !propertyId && r.house ? ` (${r.house})` : '', r.detail && `: ${r.detail}`, plan(r) && `. ${plan(r)}`].join(''))].join('\n');
+    setError(''); setDone('');
     if (navigator.share) {
-      try {
-        await navigator.share({ text });
-        return;
-      } catch (e: any) {
-        // Cancelled. Not an error, and not a reason to do something else.
-        if (e && e.name === 'AbortError') return;
-      }
+      // Closing the share sheet is a choice, not a reason to copy instead.
+      try { await navigator.share({ text }); return; } catch (e: any) { if (e?.name === 'AbortError') return; }
     }
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setError('Could not copy the list');
-    }
+    try { await navigator.clipboard.writeText(text); setDone('List copied. Paste it into a message.'); } catch { setError('Could not copy the list.'); }
   };
-
-  // The top nav's property filter applies here as it does elsewhere, so
-  // switching to one property does not leave this page showing all of
-  // them.
-  const inScope = propertyId ?
-  reports.filter((r) => r.property_id === propertyId) :
-  reports;
-  const open = inScope.filter((r) => r.open);
-  const done = inScope.filter((r) => !r.open);
-  const byState = showDone ? done : open;
-  const shown = kindFilter ? byState.filter((r) => r.kind === kindFilter) : byState;
 
   return (
-    <div className="p-4 lg:px-8 lg:py-6 bg-[#F7F7F7] min-h-full">
-      <div className="lg:max-w-[860px]">
+    <div className={PAGE}>
+      <Chips
+        label="What to show" className="-mt-1.5 mb-[22px]" value={kind} onChange={(k) => { setKind(k); setLimit(FIRST_DONE); }}
+        options={[['all', `All (${mine.filter((r) => r.open).length})`], ['broken', 'Broken'], ['note', 'Notes'], ['supply', 'Supplies']]} />
+      <Said error={error} done={done} />
 
-        {/* Open first, because that is what the page is for. Done is one
-            tap away rather than below it — a list you scroll past to
-            reach the live ones is a list that grows into a wall. */}
-        <div className="flex items-center gap-2 mb-3">
-          {([[false, 'Open', open.length], [true, 'Done', done.length]] as const).map(
-            ([isDone, label, count]) =>
-            <button
-              key={label}
-              onClick={() => setShowDone(isDone)}
-              className={`px-3 py-1.5 rounded-full text-[13px] font-medium border ${
-              showDone === isDone ?
-              'bg-[#222222] text-white border-[#222222]' :
-              'bg-white border-[#DDDDDD] text-[#222222]'}`
-              }>
-              {label} {count > 0 && <span className="tabular-nums">{count}</span>}
-            </button>
-          )}
+      <Group title="Open">
+        {open.length === 0 && <p className={`${NOTE} px-4 py-3`}>Nothing open.</p>}
+        {open.map((r) => {
+          const guest = r.kind === 'broken' ? nextGuest(r.houseId) : undefined;
+          const at = houses.find((h) => h.id === r.houseId)?.checkInTime;
+          const fault = r.kind === 'broken';
+          const isOpen = shownOpen === r.key;
+          return (
+            <Row
+              key={r.key} icon={<Mark item={r} />} title={r.title} expanded={isOpen}
+              onClick={fault ? () => { setPicked(isOpen ? '' : r.key); setError(''); setDone(''); } : undefined}
+              lines={[
+              `${[r.house, r.since && `${r.kind === 'supply' ? 'asked' : 'reported'} ${date(r.since)}`].filter(Boolean).join(', ')}${r.by ? ` by ${r.by}` : ''}`,
+              r.detail && <span className="whitespace-pre-line">{r.detail}</span>,
+              plan(r),
+              guest && <span className="text-[#8A4B08]">{guest.name.split(' ')[0]} arrives {dayName(dateKey(guest.checkIn)).replace(/^To/, 'to')}{at ? ` at ${at}` : ''}</span>,
+              !fault && <button type="button" disabled={busy === r.key} onClick={() => settle(r)} className={`${BTN} mt-2`}>{busy === r.key ? 'One moment…' : LOOK[r.kind].settle}</button>]}>
+              {fault && isOpen &&
+              <Plan item={r} busy={busy === r.key} onSettle={() => settle(r)} onSave={(who, due) => change(r, 'Plan saved.', { assigned_to: who, due_date: due })} />}
+            </Row>);
 
-          {/* Out of the app and into whoever is actually going. Only
-              when there is something to send. */}
-          {shown.length > 0 &&
-          <button
-            onClick={share}
-            className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-full text-[13px] font-semibold border border-[#DDDDDD] bg-white text-[#222222]">
-            <Share2 className="w-3.5 h-3.5" />
-            {copied ? 'Copied' : 'Share'}
-          </button>
-          }
+        })}
+      </Group>
 
-          <button
-            onClick={() => { setAdding(!adding); setError(''); }}
-            className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-[13px] font-semibold bg-[#222222] text-white ${
-            shown.length > 0 ? '' : 'ml-auto'}`}>
-            {adding ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-            {adding ? 'Cancel' : 'Add'}
-          </button>
-        </div>
+      {past.length > 0 &&
+      <Group title="Done">
+          {past.slice(0, limit).map((r) => {
+          const lines = [`${r.house}${r.doneOn ? `, done ${date(r.doneOn)}` : ''}`, r.cost > 0 && `Cost ${cash(r.cost)}`];
+          return r.kind === 'supply' ?
+          <Row key={r.key} icon={<Mark item={r} />} title={r.title} lines={lines} /> :
+          <Row key={r.key} icon={<Mark item={r} />} title={r.title} lines={lines} expanded={picked === r.key} onClick={() => setPicked(picked === r.key ? '' : r.key)}>
+                {picked === r.key &&
+            <Past item={r} busy={busy === r.key} onCost={(cost) => change(r, 'Saved. It counts in Costs.', { cost })}
+            onReopen={() => change(r, `${r.title} is open again.`, { status: 'open', resolved_date: '' })} />}
+              </Row>;
+        })}
+          {past.length > limit &&
+        <button type="button" onClick={() => setLimit(limit + 20)} className="w-full min-h-[44px] text-[14px] font-semibold text-[#222222] hover:bg-[#FAFAFA]">Show more</button>}
+        </Group>
+      }
 
-        {/* Which errand this is. One trip to the shops does not want the
-            broken geyser in the middle of the list. Counted against what
-            is actually on screen, so a zero here is the truth. */}
-        <div className="flex gap-2 mb-4 overflow-x-auto pb-1">
-          {([null, 'supply', 'broken', 'note'] as const).map((k) => {
-            const count = k ? byState.filter((r) => r.kind === k).length : byState.length;
-            return (
-              <button
-                key={k || 'all'}
-                onClick={() => setKindFilter(k)}
-                className={`shrink-0 px-3 py-1.5 rounded-full text-[13px] font-medium border ${
-                kindFilter === k ?
-                'bg-[#222222] text-white border-[#222222]' :
-                'bg-white border-[#DDDDDD] text-[#222222]'}`
-                }>
-                {k ? LOOK[k].label : 'All'}{' '}
-                <span className="tabular-nums">{count}</span>
-              </button>);
+      <div className="flex gap-2 -mt-1.5 mb-[22px]">
+        <button type="button" aria-expanded={adding} onClick={() => setAdding(!adding)} className={BTN}>Add something</button>
+        {open.length > 0 && <button type="button" onClick={share} className={BTN}>Share list</button>}
+      </div>
+      {adding &&
+      <Add houses={houses} start={propertyId || (houses.length === 1 ? houses[0].id : 0)} kind={kind === 'all' ? 'supply' : kind} busy={busy === 'add'} onClose={() => setAdding(false)}
+      onSave={async (url, body) => { if (await act('add', 'Added.', url, 'POST', body)) setAdding(false); }} />}
+    </div>);
 
-          })}
-        </div>
+}
 
-        {adding &&
-        <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] p-4 mb-4">
-            <div className="flex gap-2 mb-3">
-              {(['supply', 'broken', 'note'] as const).map((k) => {
-              const { Icon, label } = LOOK[k];
-              return (
-                <button
-                  key={k}
-                  onClick={() => setDraft({ ...draft, kind: k })}
-                  className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-[8px] text-[13px] font-semibold border ${
-                  draft.kind === k ?
-                  'bg-[#222222] text-white border-[#222222]' :
-                  'border-[#DDDDDD] text-[#222222]'}`
-                  }>
-                    <Icon className="w-4 h-4" /> {label}
-                  </button>);
+/** "Thabo fixes it, by Fri 25 Dec" */
+function plan(r: Item) {
+  const by = r.due ? `by ${dayName(r.due).replace(/^To/, 'to')}` : '';
+  return r.who ? `${r.who} fixes it${by && `, ${by}`}` : by && `To be fixed ${by}`;
+}
 
-            })}
-            </div>
-
-            <select
-            value={draft.property_id || ''}
-            onChange={(e) => setDraft({ ...draft, property_id: Number(e.target.value) })}
-            className="w-full h-[44px] px-3 mb-3 border border-[#DDDDDD] rounded-[8px] text-[14px]">
-              <option value="">Which property?</option>
-              {properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-
-            {/* Supplies get room for several. Each line becomes its own
-                row, because a row is the unit you tick off — three
-                things in one row means buying one closes all three. */}
-            {draft.kind === 'supply' ?
-            <textarea
-              value={draft.title}
-              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-              placeholder={'What is needed?\nOne per line'}
-              className="w-full h-[88px] p-3 mb-3 border border-[#DDDDDD] rounded-[8px] text-[14px] resize-none" /> :
-
-            <input
-              value={draft.title}
-              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-              placeholder={draft.kind === 'broken' ? 'What is broken?' : 'What is worth noting?'}
-              className="w-full h-[44px] px-3 mb-3 border border-[#DDDDDD] rounded-[8px] text-[14px]" />
-            }
-
-            <textarea
-            value={draft.detail}
-            onChange={(e) => setDraft({ ...draft, detail: e.target.value })}
-            placeholder="Anything else worth knowing (optional)"
-            className="w-full h-[72px] p-3 mb-3 border border-[#DDDDDD] rounded-[8px] text-[14px] resize-none" />
-
-            <button
-            onClick={add}
-            disabled={saving || !draft.title.trim() || !draft.property_id}
-            className="w-full h-[44px] bg-[#222222] text-white rounded-[8px] text-[14px] font-semibold disabled:opacity-40">
-              {saving ? 'Adding…' : 'Add to the list'}
-            </button>
-          </div>
-        }
-
-        {error && <p className="mb-2 text-[13px] text-[#991B1B]">{error}</p>}
-
-        {failed ?
-        <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] px-4 py-3 flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-[#D93900] shrink-0" />
-            <span className="text-[14px] text-[#222222] flex-1">Could not load what has been reported.</span>
-            <button
-            onClick={() => load()}
-            className="shrink-0 flex items-center gap-1 text-[13px] font-semibold text-[#FF385C]">
-              <RefreshCw className="w-3.5 h-3.5" /> Try again
-            </button>
-          </div> :
-
-        loading ?
-        <p className="text-[14px] text-[#717171]">Loading…</p> :
-
-        shown.length === 0 ?
-        <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] px-4 py-3 flex items-center gap-2">
-            <Check className="w-4 h-4 text-[#0F6E56]" />
-            <span className="text-[14px] text-[#222222]">
-              {showDone ? 'Nothing has been dealt with yet.' : 'Nothing outstanding.'}
-            </span>
-          </div> :
-
-        <div className="bg-white rounded-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_rgba(0,0,0,0.03)] overflow-hidden">
-            {shown.map((r, idx) => {
-            const { Icon, label, tint } = LOOK[r.kind];
-            return (
-              <div
-                key={r.key}
-                className={`flex items-start gap-3 px-4 py-3 ${idx > 0 ? 'border-t border-[#F0F0F0]' : ''}`}>
-                  <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${tint}`}>
-                    <Icon className="w-[14px] h-[14px]" strokeWidth={2.5} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[15px] font-medium text-[#222222]">{r.title}</div>
-                    <div className="text-[13px] text-[#717171]">
-                      {[label, r.property, r.who, pretty(r.date)].filter(Boolean).join(' · ')}
-                    </div>
-                    {/* The detail in full. It is usually the only place
-                        the actual request lives — three items typed into
-                        one description — so truncating it would hide the
-                        thing the row is about. */}
-                    {r.detail &&
-                  <div className="text-[13px] text-[#222222] mt-1 whitespace-pre-line">{r.detail}</div>
-                  }
-                  </div>
-                  {r.open &&
-                <button
-                  disabled={busy === r.key}
-                  onClick={() => settle(r)}
-                  className="shrink-0 text-[13px] font-semibold text-[#FF385C] disabled:opacity-50">
-                    {busy === r.key ? 'Saving…' : SETTLE[r.kind]}
-                  </button>
-                }
-                </div>);
-
-          })}
-          </div>
-        }
+function Plan({ item, busy, onSave, onSettle }: { item: Item; busy: boolean; onSave: (who: string, due: string) => void; onSettle: () => void }) {
+  const [who, setWho] = useState(item.who);
+  const [due, setDue] = useState(item.due);
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex gap-2.5">
+        <Field label="Who fixes it"><input value={who} maxLength={120} onChange={(e) => setWho(e.target.value)} className={INPUT} /></Field>
+        <Field label="By when"><input type="date" value={due} onChange={(e) => setDue(e.target.value)} className={INPUT} /></Field>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={busy} onClick={() => onSave(who.trim(), due)} className={BTN_MAIN}>{busy ? 'One moment…' : 'Save plan'}</button>
+        <button type="button" disabled={busy} onClick={onSettle} className={BTN}>Mark as fixed</button>
       </div>
     </div>);
+
+}
+
+function Past({ item, busy, onCost, onReopen }: { item: Item; busy: boolean; onCost: (cost: number) => void; onReopen: () => void }) {
+  const [cost, setCost] = useState(item.cost ? String(Math.round(item.cost)) : '');
+  return (
+    <div className="flex flex-col gap-3">
+      {item.detail && <p className={`${NOTE} whitespace-pre-line`}>{item.detail}</p>}
+      {item.kind === 'broken' && <Field label="What it cost (R). Leave it empty if you already added it in Costs"><Amount value={cost} onChange={setCost} /></Field>}
+      <div className="flex flex-wrap gap-2">
+        {item.kind === 'broken' && <button type="button" disabled={busy} onClick={() => onCost(Number(cost) || 0)} className={BTN_MAIN}>{busy ? 'One moment…' : 'Save cost'}</button>}
+        <button type="button" disabled={busy} onClick={onReopen} className={BTN}>Open again</button>
+      </div>
+    </div>);
+
+}
+
+function Add({ houses, start, kind: first, busy, onSave, onClose }: {
+  houses: House[]; start: number; kind: Kind; busy: boolean; onSave: (url: string, body: unknown) => void; onClose: () => void;
+}) {
+  const [kind, setKind] = useState<Kind>(first);
+  const [house, setHouse] = useState(start);
+  const [title, setTitle] = useState('');
+  const [detail, setDetail] = useState('');
+  const save = () => onSave(...(kind === 'supply' ?
+  ['/api/supplies', { property_id: house, item_name: title, notes: detail }] :
+  // The categories the cleaners' app writes, so both read alike.
+  ['/api/maintenance', { property_id: house, title: title.trim(), description: detail, category: kind === 'note' ? 'Note from cleaner' : 'Reported by cleaner', priority: kind === 'note' ? 'low' : 'medium' }]) as [string, unknown]);
+  const area = `${INPUT} py-2.5 resize-none`;
+  return (
+    <Group title="Add something">
+      <div className="p-4 flex flex-col gap-3">
+        <Chips label="What is it" value={kind} onChange={setKind} options={[['supply', 'Supplies'], ['broken', 'Broken'], ['note', 'Note']]} />
+        <Field label="House">
+          <select value={house || ''} onChange={(e) => setHouse(Number(e.target.value))} className={INPUT}>
+            <option value="">Choose a house</option>
+            {houses.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+          </select>
+        </Field>
+        <Field label={{ supply: 'What is needed, one per line', broken: 'What is broken', note: 'What to note' }[kind]}>
+          {kind === 'supply' ?
+          <textarea value={title} onChange={(e) => setTitle(e.target.value)} className={area} style={{ height: 88 }} /> :
+          <input value={title} onChange={(e) => setTitle(e.target.value)} className={INPUT} />}
+        </Field>
+        <Field label="Anything else, if needed"><textarea value={detail} onChange={(e) => setDetail(e.target.value)} className={area} style={{ height: 66 }} /></Field>
+        <div className="flex gap-2">
+          <button type="button" disabled={busy || !title.trim() || !house} onClick={save} className={BTN_MAIN}>{busy ? 'One moment…' : 'Add'}</button>
+          <button type="button" onClick={onClose} className={BTN}>Cancel</button>
+        </div>
+      </div>
+    </Group>);
 
 }
