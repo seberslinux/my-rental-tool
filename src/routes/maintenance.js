@@ -127,7 +127,7 @@ router.get('/:id', async (req, res) => {
 // POST /maintenance — create issue
 router.post('/', async (req, res) => {
   try {
-    const { property_id, title, description, category, priority, cost, assigned_to, due_date } = req.body;
+    const { property_id, title, description, category, priority, cost, assigned_to, due_date, review_id } = req.body;
 
     if (!property_id || !title) {
       return res.status(400).json({ error: 'property_id and title are required' });
@@ -135,11 +135,15 @@ router.post('/', async (req, res) => {
     if (denyIfOutOfScope(req, res, property_id)) return;
     if (badDate(due_date)) return res.status(400).json({ error: 'The date looks like 2026-12-25' });
 
+    if (review_id && !(await getOne('SELECT id FROM reviews WHERE id = $1 AND property_id = $2', [review_id, property_id]))) {
+      return res.status(400).json({ error: 'That review is not from this house' });
+    }
+
     const reported_date = new Date().toISOString().split('T')[0];
 
     const result = await run(`
-      INSERT INTO maintenance_issues (property_id, title, description, category, priority, cost, assigned_to, reported_date, due_date, reported_by)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '') RETURNING id
+      INSERT INTO maintenance_issues (property_id, title, description, category, priority, cost, assigned_to, reported_date, due_date, reported_by, review_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '', $10) RETURNING id
     `, [
       property_id,
       title,
@@ -149,7 +153,8 @@ router.post('/', async (req, res) => {
       cost || 0,
       assigned_to || '',
       reported_date,
-      due_date || ''
+      due_date || '',
+      review_id || null
     ]);
 
     const issue = await getOne(`

@@ -1381,6 +1381,29 @@ async function runMigrations() {
   await pool.query(`ALTER TABLE properties ADD COLUMN IF NOT EXISTS weekly_discount_percent INTEGER NOT NULL DEFAULT 10`);
   await pool.query(`ALTER TABLE properties ADD COLUMN IF NOT EXISTS monthly_discount_percent INTEGER NOT NULL DEFAULT 20`);
 
+  // Which reviews the website shows: 'show' puts one first, 'hide' keeps it
+  // off, empty leaves it to the rule in services/public-reviews. A direct
+  // guest's review may only go there if they agreed.
+  await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS website TEXT NOT NULL DEFAULT ''`);
+  await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS may_publish BOOLEAN NOT NULL DEFAULT TRUE`);
+  // What guests write on their thank-you page (/book/<slug>/thanks). Anybody
+  // with the link can write here, so it waits in its own table until the
+  // host has read it: nothing counts as a review before that.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS guest_reviews (
+      id SERIAL PRIMARY KEY,
+      property_id INTEGER NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+      comment TEXT NOT NULL,
+      may_publish BOOLEAN NOT NULL DEFAULT FALSE,
+      language TEXT NOT NULL DEFAULT 'en',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  // The review a to-do came from, so it is not added twice.
+  await pool.query(`ALTER TABLE maintenance_issues ADD COLUMN IF NOT EXISTS review_id INTEGER REFERENCES reviews(id) ON DELETE SET NULL`);
+
   console.log('Database migrations complete.');
 }
 

@@ -333,6 +333,36 @@ async function seedCleaners([hilltop, loft]) {
   return { jane, sam };
 }
 
+/** Both houses on the website, reviews from the listings, and two a guest just sent. */
+async function seedReviews([hilltop, loft]) {
+  await pool.query("UPDATE properties SET public_booking = TRUE, booking_slug = 'hill-top-lodge' WHERE id = $1", [hilltop]);
+  await pool.query("UPDATE properties SET public_booking = TRUE, booking_slug = 'the-loft' WHERE id = $1", [loft]);
+  await pool.query("DELETE FROM maintenance_issues WHERE review_id IS NOT NULL");
+  await pool.query("DELETE FROM reviews WHERE external_id LIKE 'local-%' OR external_id LIKE 'guest_%'");
+  await pool.query('DELETE FROM guest_reviews');
+  const rows = [
+    [loft, 'Airbnb', 'Zola', 5, 'Beautiful light, a very comfortable bed and the sound of the sea all night.', -6, 'en'],
+    [loft, 'Airbnb', 'Peter', 4, 'Lovely place and a great view. The shower drain was slow, so the floor got wet.', -12, 'en'],
+    [loft, 'Booking.com', 'Mia', 5, 'We watched the sunset from the balcony every evening and did not want to leave.', -20, 'en'],
+    [loft, 'Airbnb', 'Jonas', 5, 'Wunderschön gelegen, alles sauber und eine sehr herzliche Gastgeberin.', -25, 'de'],
+    [loft, 'Airbnb', 'Aisha', 5, 'Everything was exactly as described, and the host answered within minutes.', -31, 'en'],
+    [loft, 'Airbnb', 'Ruth', 5, 'Peaceful, spotless and close to the beach. The best stay of our whole trip.', -44, 'en'],
+    [hilltop, 'Airbnb', 'Carey', 5, 'A real beach house feel, and the pool was a treat on the hot afternoons.', -15, 'en'],
+  ];
+  for (const [i, [property, platform, name, rating, comment, day, language]] of rows.entries()) {
+    await pool.query(
+      `INSERT INTO reviews (property_id, platform, guest_name, rating, comment, review_date, external_id, language)
+       VALUES ($1,$2,$3,$4,$5, to_char(CURRENT_DATE + $6::int, 'YYYY-MM-DD'), $7, $8)`,
+      [property, platform, name, rating, comment, day, `local-${i}`, language]
+    );
+  }
+  await pool.query(
+    `INSERT INTO guest_reviews (property_id, name, rating, comment, may_publish) VALUES
+       ($1, 'Sipho', 5, 'We booked directly and felt at home from the first minute. The view at breakfast is unbeatable.', TRUE),
+       ($2, 'Helen', 4, 'Lovely house. The kitchen could use a second sharp knife.', FALSE)`, [loft, hilltop]
+  );
+}
+
 (async () => {
   assertNotProduction();
   await runMigrations();
@@ -343,6 +373,7 @@ async function seedCleaners([hilltop, loft]) {
   await seedRates(properties);
   await seedPeers(properties);
   await seedCleaners(properties);
+  await seedReviews(properties);
 
   console.log('');
   console.log(`Seeded ${properties.length} properties, ${bookings} bookings, 2 cleaners, 6 cleaning jobs.`);
