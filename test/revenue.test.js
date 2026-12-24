@@ -293,6 +293,14 @@ test('avgRateEarned: ADR — revenue over nights, not a mean of booking rates', 
   assert.equal(avgRateEarned(rows, '2025-07-01', 30), 190);
 });
 
+test('avgRateEarned: a booking without a price does not count as nights at R0', () => {
+  const rows = [
+    b({ check_in: '2025-06-01', check_out: '2025-06-11', converted_total_price: 1000 }),
+    b({ check_in: '2025-06-11', check_out: '2025-06-21', platform: 'VRBO', converted_total_price: 0 }),
+  ];
+  assert.equal(avgRateEarned(rows, '2025-07-01', 30), 100);
+});
+
 test('avgRateEarned: 0 when no nights were sold (no NaN)', () => {
   assert.equal(avgRateEarned([], '2025-06-01', 30), 0);
 });
@@ -303,4 +311,13 @@ test('avgRateEarned: future stays do not influence the earned rate', () => {
     b({ check_in: '2025-08-01', check_out: '2025-08-11', converted_total_price: 90000 }), // future
   ];
   assert.equal(avgRateEarned(rows, '2025-06-15', 30), 100);
+});
+
+test('stayParts: each night in its own month, today apart, and nothing lost', () => {
+  const { stayParts } = require('../src/services/revenue');
+  const stay = b({ check_in: '2025-06-28', check_out: '2025-07-08', length_of_stay: 10, converted_total_price: 1000 });
+  const parts = stayParts([stay], null, null, '2025-07-03');
+  assert.deepEqual(parts.map((p) => [p.check_in, p.check_out, p.length_of_stay, p.converted_total_price, p._arrival]), [
+    ['2025-06-28', '2025-07-01', 3, 300, true], ['2025-07-01', '2025-07-03', 2, 200, false], ['2025-07-03', '2025-07-08', 5, 500, false]]);
+  assert.deepEqual(stayParts([stay], '2025-07-01', '2025-08-01').map((p) => p.length_of_stay), [7]);
 });

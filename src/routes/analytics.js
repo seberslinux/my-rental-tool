@@ -26,7 +26,8 @@ const {
 } = require('../services/analytics-calc');
 // Single source of truth for revenue attribution — shared with the Home
 // dashboard KPIs so the two pages can never disagree.
-const { revenueInWindow, nightsSoldInWindow } = require('../services/revenue');
+const { revenueInWindow, nightsSoldInWindow, stayNights, stayParts, shareOf } = require('../services/revenue');
+const { expected } = require('../services/outlook');
 const { syncRates } = require('../services/rate-sync');
 
 // `to` params are inclusive dates; revenue windows are half-open [from, to).
@@ -246,13 +247,16 @@ router.get('/export-csv', async (req, res) => {
 
     // Aggregate by property + month
     const rows = {};
-    for (const b of bookings) {
+    // Each night in its own month, as on the pages.
+    for (const b of stayParts(bookings)) {
       const month = b.check_in.substring(0, 7);
       const key = `${b.property_name}|${month}`;
-      if (!rows[key]) rows[key] = { property: b.property_name, month, gross: 0, commission: 0, bank_charges: 0, vat: 0, bookings: 0, nights: 0 };
+      if (!rows[key]) rows[key] = { property: b.property_name, month, gross: 0, commission: 0, bank_charges: 0, vat: 0, bookings: 0, nights: 0, pricedNights: 0 };
       const rev = b.converted_total_price || 0;
+      // No price in Smoobu (common for Vrbo): a night sold, but not at R0.
+      if (rev > 0) rows[key].pricedNights += b.length_of_stay || 1;
       rows[key].gross += rev;
-      rows[key].bookings += 1;
+      if (b._arrival) rows[key].bookings += 1;
       rows[key].nights += b.length_of_stay || 1;
 
       // Commission
@@ -287,7 +291,7 @@ router.get('/export-csv', async (req, res) => {
     const lines = ['Property,Month,Gross Revenue,Commission,Bank Charges,VAT,Net Revenue,Bookings,Nights,ADR'];
     for (const r of Object.values(rows).sort((a, b) => a.property.localeCompare(b.property) || a.month.localeCompare(b.month))) {
       const net = Math.round(r.gross - r.commission - r.bank_charges - r.vat);
-      const adr = r.nights > 0 ? Math.round(r.gross / r.nights) : 0;
+      const adr = r.pricedNights > 0 ? Math.round(r.gross / r.pricedNights) : 0;
       lines.push(`${r.property},${r.month},${Math.round(r.gross)},${Math.round(r.commission)},${Math.round(r.bank_charges)},${Math.round(r.vat)},${net},${r.bookings},${r.nights},${adr}`);
     }
 
@@ -476,12 +480,24 @@ router.get('/data', async (req, res) => {
   }
   if (futureConfirmedBookings.length > 0) await bulkConvert(futureConfirmedBookings, displayCurrency);
 
-  // --- Revenue by month (split into paid vs booked) — only past/current bookings ---
   const allBookingsCombined = [...allBookings, ...futureConfirmedBookings];
-  const revenueTimeline = aggregateRevenueByMonth(allBookings, todayStr);
+  // The range is half-open, as everywhere in revenue.js.
+  const rangeEnd = to ? addDaysStr(to, 1) : null;
+  // --- Revenue by month: each night in the month it is slept, so the
+  // months add up to the total and agree with Home and Business. ---
+  const revenueTimeline = aggregateRevenueByMonth(stayParts(allBookings, from, rangeEnd, todayStr), todayStr);
+  // The same share of each stay for the splits by house and by channel.
+  const inRange = allBookings.map((b) => ({ ...shareOf(b, from, rangeEnd), _full_nights: stayNights(b) }));
 
   // --- Revenue by property (with top platform) ---
-  const revenueByProperty = aggregateRevenueByProperty(allBookings);
+  const revenueByProperty = aggregateRevenueByProperty(inRange).map((h) => {
+    const mine = inRange.filter((b) => b.property_id === h.property_id);
+    const priced = mine.filter((b) => !b._price_unknown).reduce((n, b) => n + b.length_of_stay, 0);
+    return {
+      ...h, adr: priced ? Math.round(h.total / priced) : null,
+      avg_los: Math.round((10 * mine.reduce((n, b) => n + b._full_nights, 0)) / mine.length) / 10,
+    };
+  });
 
   // --- Channel performance ---
   const channelStats = {};
@@ -490,7 +506,7 @@ router.get('/data', async (req, res) => {
     const ch = normalizePlatform(b.platform);
     unknownByChannel[ch] = (unknownByChannel[ch] || 0) + 1;
   }
-  for (const b of pricedBookings) {
+  for (const b of inRange.filter((x) => !x._price_unknown)) {
     const ch = normalizePlatform(b.platform);
     if (!channelStats[ch]) channelStats[ch] = { channel: ch, revenue: 0, revenue_ex_vat: 0, bank_charges: 0, bookings: 0, nights: 0, avg_ppn: 0, avg_ppn_ex_vat: 0, avg_los: 0, avg_lead_time: 0, total_ppn: 0, total_ppn_ex_vat: 0, total_lead: 0, has_imputed: false };
     const convPrice = b.converted_total_price || 0;
@@ -498,6 +514,7 @@ router.get('/data', async (req, res) => {
     channelStats[ch].revenue += convPrice;
     channelStats[ch].bookings += 1;
     channelStats[ch].nights += b.length_of_stay || 1;
+    channelStats[ch].stay_nights = (channelStats[ch].stay_nights || 0) + b._full_nights;
     channelStats[ch].total_ppn += convPpn;
     channelStats[ch].total_lead += b.lead_time_days || 0;
     if (b._imputed) channelStats[ch].has_imputed = true;
@@ -524,7 +541,8 @@ router.get('/data', async (req, res) => {
     ch.price_unknown = unknownByChannel[ch.channel] || 0;
     ch.avg_ppn = ch.bookings > 0 ? Math.round(ch.total_ppn / ch.bookings) : 0;
     ch.avg_ppn_ex_vat = ch.bookings > 0 ? Math.round(ch.total_ppn_ex_vat / ch.bookings) : 0;
-    ch.avg_los = ch.bookings > 0 ? Math.round((ch.nights / ch.bookings) * 10) / 10 : 0;
+    ch.avg_los = ch.bookings > 0 ? Math.round((ch.stay_nights / ch.bookings) * 10) / 10 : 0;
+    delete ch.stay_nights;
     ch.avg_lead_time = ch.bookings > 0 ? Math.round(ch.total_lead / ch.bookings) : 0;
     ch.adr = ch.nights > 0 ? Math.round(ch.revenue / ch.nights) : 0;
     ch.adr_ex_vat = ch.nights > 0 ? Math.round(ch.revenue_ex_vat / ch.nights) : 0;
@@ -684,7 +702,9 @@ router.get('/data', async (req, res) => {
     `SELECT dr.date, dr.price, dr.available, p.name as property_name, p.id as property_id
      FROM daily_rates dr
      JOIN properties p ON dr.property_id = p.id
-     ORDER BY dr.date ASC`
+     WHERE dr.property_id = ANY($1::int[])
+     ORDER BY dr.date ASC`,
+    [properties.map((p) => p.id)]
   );
 
   // --- RevPAR by month (Revenue Per Available Room-night) ---
@@ -700,94 +720,14 @@ router.get('/data', async (req, res) => {
     };
   }
 
-  // --- Revenue prediction (prior year × YoY growth factor) ---
-  const predictions = [];
-  const currentMonth = todayStr.substring(0, 7);
-  // A stay reaching into the range brings its arrival month along; that
-  // month is only partly here, so it is no measure of growth.
-  const completedMonths = revenueTimeline.filter(m => m.month < currentMonth && (!from || m.month >= from.substring(0, 7)));
-
-  // Forecast months: next 4 months (exclude current month)
-  const forecastMonths = [];
-  for (let i = 1; i <= 4; i++) {
-    // From the 1st: the 31st plus a month skips February.
-    const futureDate = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + i, 1));
-    forecastMonths.push(futureDate.toISOString().substring(0, 7));
-  }
-
-  if (completedMonths.length >= 1) {
-    // Fetch prior year data for all completed months + forecast months
-    const allMonthsForPrior = [...completedMonths.map(m => m.month), ...forecastMonths];
-    const priorKeys = allMonthsForPrior.map(m => {
-      const [y, mo] = m.split('-');
-      return `${Number(y) - 1}-${mo}`;
-    });
-    const uniquePriorMonths = [...new Set(priorKeys)].sort();
-
-    let priorParams = [];
-    let priorFilter = '';
-    priorFilter += addPropertyFilter(propIds, 'b.property_id', priorParams);
-    priorFilter += ` AND b.check_in >= $${priorParams.length + 1}`;
-    priorParams.push(uniquePriorMonths[0] + '-01');
-    priorFilter += ` AND b.check_in <= $${priorParams.length + 1}`;
-    priorParams.push(uniquePriorMonths[uniquePriorMonths.length - 1] + '-31');
-
-    const priorBookingsForFc = await getAll(
-      `SELECT b.check_in, b.total_price, b.length_of_stay, b.currency,
-              p.base_price as property_base_price, p.base_currency as property_base_currency
-       FROM bookings b JOIN properties p ON b.property_id = p.id
-       WHERE b.status = 'confirmed'${BLOCKED_FILTER}${priorFilter}`,
-      priorParams
-    );
-
-    // No price in Smoobu: left at R0 (price unknown), not filled in.
-    if (priorBookingsForFc.length > 0) await bulkConvert(priorBookingsForFc, displayCurrency);
-
-    const priorByMonth = {};
-    for (const b of priorBookingsForFc) {
-      const month = b.check_in.substring(0, 7);
-      if (!priorByMonth[month]) priorByMonth[month] = { total: 0, bookings: 0, nights: 0 };
-      priorByMonth[month].total += b.converted_total_price || 0;
-      priorByMonth[month].bookings += 1;
-      priorByMonth[month].nights += b.length_of_stay || 1;
-    }
-
-    // Compute YoY growth factor: total this year / total last year
-    // Only use months where both years have data (avoids skew from outlier ratios)
-    let thisYearTotal = 0;
-    let lastYearTotal = 0;
-    for (const cm of completedMonths) {
-      const [y, mo] = cm.month.split('-').map(Number);
-      const priorKey = `${y - 1}-${String(mo).padStart(2, '0')}`;
-      const priorData = priorByMonth[priorKey];
-      if (priorData && priorData.total > 0 && cm.total > 0) {
-        thisYearTotal += cm.total;
-        lastYearTotal += priorData.total;
-      }
-    }
-    const growthFactor = lastYearTotal > 0 ? thisYearTotal / lastYearTotal : 1;
-
-    // Generate predictions: prior year same month × growth factor
-    // Skip months with no prior year data
-    for (const month of forecastMonths) {
-      const [y, mo] = month.split('-');
-      const priorKey = `${Number(y) - 1}-${mo}`;
-      const priorData = priorByMonth[priorKey];
-
-      if (priorData && priorData.total > 0) {
-        predictions.push({
-          month,
-          predicted_revenue: Math.round(priorData.total * growthFactor),
-          predicted_bookings: Math.round(priorData.bookings * growthFactor),
-          predicted_nights: Math.round(priorData.nights * growthFactor),
-        });
-      }
-      // No prior year data → no prediction for this month
-    }
-  }
+  // --- The months ahead: what is booked, and what they are likely to end on ---
+  const predictions = await expected(properties.map((p) => p.id), todayStr).catch((err) => {
+    console.error('Analytics: the months ahead failed —', err.message);
+    return [];
+  });
 
   // --- Future pipeline (confirmed bookings from today onwards) ---
-  const futureBookings = allBookings.filter((b) => b.check_in >= todayStr);
+  const futureBookings = allBookingsCombined.filter((b) => b.check_in >= todayStr);
   const futureRevenue = futureBookings.reduce((sum, b) => sum + (b.converted_total_price || 0), 0);
   const futureNights = futureBookings.reduce((sum, b) => sum + (b.length_of_stay || 0), 0);
 
@@ -835,7 +775,10 @@ router.get('/data', async (req, res) => {
   const pricedNights = nightsSoldInWindow(pricedBookings, revFrom, revTo);
   const avgAdr = pricedNights > 0 ? Math.round(totalRevenue / pricedNights) : 0;
   const unknown = allBookings.filter((b) => b._price_unknown);
-  const avgLos = allBookings.length > 0 ? Math.round((totalNights / allBookings.length) * 10) / 10 : 0;
+  // Whole stays, also the nights outside the range: a stay is as long as it is.
+  const lengthOf = (bs) => (bs.length > 0 ? Math.round((bs.reduce((n, b) => n + stayNights(b), 0) / bs.length) * 10) / 10 : 0);
+  const avgLos = lengthOf(allBookings);
+  const avgBooking = pricedBookings.length > 0 ? Math.round(pricedBookings.reduce((n, b) => n + (b.converted_total_price || 0), 0) / pricedBookings.length) : 0;
   const avgLeadTime = allBookings.length > 0 ? Math.round(allBookings.reduce((sum, b) => sum + (b.lead_time_days || 0), 0) / allBookings.length) : 0;
   const hasImputedRevenue = false; // nothing is filled in any more; see price_unknown
   const totalChildren = allBookings.reduce((sum, b) => sum + (b.children || 0), 0);
@@ -905,20 +848,7 @@ router.get('/data', async (req, res) => {
     const priorNights = nightsSoldInWindow(priorBookings, priorFromStr, priorEnd);
     const priorPricedNights = nightsSoldInWindow(priorBookings.filter((b) => !b._price_unknown), priorFromStr, priorEnd);
     const priorAdr = priorPricedNights > 0 ? Math.round(priorRevenue / priorPricedNights) : 0;
-    const priorLos = priorBookings.length > 0 ? Math.round((priorNights / priorBookings.length) * 10) / 10 : 0;
-
-    // Prior revenue by month
-    const priorRevByMonth = {};
-    for (const b of priorBookings) {
-      // By arrival month, so a stay from before the range is not in it.
-      if (b.check_in < priorFromStr) continue;
-      const month = b.check_in.substring(0, 7);
-      if (!priorRevByMonth[month]) priorRevByMonth[month] = { month, total: 0, deductions: 0, bookings: 0, nights: 0 };
-      priorRevByMonth[month].total += b.converted_total_price || 0;
-      priorRevByMonth[month].deductions += calcDeductions(b);
-      priorRevByMonth[month].bookings += 1;
-      priorRevByMonth[month].nights += b.length_of_stay || 1;
-    }
+    const priorLos = lengthOf(priorBookings);
 
     const priorTotalDays = rangeDays * properties.length;
     const priorAvgOcc = priorTotalDays > 0 ? Math.round((priorNights / priorTotalDays) * 100) : 0;
@@ -944,7 +874,7 @@ router.get('/data', async (req, res) => {
       avg_adr: priorAdr,
       avg_los: priorLos,
       avg_occupancy: priorAvgOcc,
-      revenue_timeline: Object.values(priorRevByMonth).sort((a, b) => a.month.localeCompare(b.month)),
+      revenue_timeline: aggregateRevenueByMonth(stayParts(priorBookings, priorFromStr, priorEnd), todayStr),
     };
   }
 
@@ -953,9 +883,11 @@ router.get('/data', async (req, res) => {
     .filter((b) => (b.length_of_stay || 0) >= 28)
     .map((b) => ({ check_in: b.check_in, check_out: b.check_out, channel: normalizePlatform(b.platform) }));
 
+  // After fees, as the Business page compares its months.
+  const kept = (ms) => ms.map((m) => ({ month: m.month, total: m.total - m.deductions }));
   const standsOut = highlights({
-    months: revenueTimeline.filter((m) => !from || m.month >= from.substring(0, 7)),
-    prior: priorSummary ? priorSummary.revenue_timeline : [],
+    months: kept(revenueTimeline),
+    prior: priorSummary ? kept(priorSummary.revenue_timeline) : [],
     occupancy: occupancyTimeline, arrivals: dowStats, houses: properties.length, today: todayStr,
   });
 
@@ -964,6 +896,7 @@ router.get('/data', async (req, res) => {
   const revenuePeriods = [];
   let currentPeriod = null;
   for (const b of sortedBookings) {
+    const pricedNights = b.converted_total_price > 0 ? b.length_of_stay || 1 : 0;
     const gapDays = currentPeriod
       ? Math.round((new Date(b.check_in) - new Date(currentPeriod.end)) / 86400000)
       : Infinity;
@@ -976,6 +909,7 @@ router.get('/data', async (req, res) => {
         revenue: b.converted_total_price || 0,
         bookings: 1,
         nights: b.length_of_stay || 1,
+        pricedNights,
       };
     } else {
       // Extend current period
@@ -983,11 +917,12 @@ router.get('/data', async (req, res) => {
       currentPeriod.revenue += b.converted_total_price || 0;
       currentPeriod.bookings += 1;
       currentPeriod.nights += b.length_of_stay || 1;
+      currentPeriod.pricedNights += pricedNights;
     }
   }
   if (currentPeriod) revenuePeriods.push(currentPeriod);
   const topRevenuePeriods = revenuePeriods
-    .map(p => ({ ...p, revenue: Math.round(p.revenue), adr: p.nights > 0 ? Math.round(p.revenue / p.nights) : 0 }))
+    .map(({ pricedNights, ...p }) => ({ ...p, revenue: Math.round(p.revenue), adr: pricedNights > 0 ? Math.round(p.revenue / pricedNights) : 0 }))
     .sort((a, b) => b.revenue - a.revenue)
     .slice(0, 8);
 
@@ -1001,6 +936,7 @@ router.get('/data', async (req, res) => {
       total_nights: totalNights,
       avg_adr: avgAdr,
       avg_los: avgLos,
+      avg_booking: avgBooking,
       avg_lead_time: avgLeadTime,
       cancellation_rate: cancellationRate,
       future_revenue: futureRevenue,

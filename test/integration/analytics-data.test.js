@@ -320,7 +320,7 @@ test('last year counts nights inside the range, as this year does', async () => 
   assert.equal(body.prior_summary.total_nights, 7);
   assert.equal(body.prior_summary.avg_occupancy, 23);
   assert.equal(body.prior_summary.so_far, null, 'a finished period needs no "so far"');
-  assert.deepEqual(body.prior_summary.revenue_timeline.map((m) => [m.month, m.total]), [['2024-01', 4000]]);
+  assert.deepEqual(body.prior_summary.revenue_timeline.map((m) => [m.month, m.total]), [['2024-01', 9000]]);
 });
 
 test('a booking without a price does not pull down what early bookers pay', async () => {
@@ -346,4 +346,35 @@ test('stays of four weeks or more are named, with their channel', async () => {
   await loginAs(agent, admin);
   const { body } = await agent.get('/api/analytics/data?from=2025-01&to=2025-12').expect(200);
   assert.deepEqual(body.long_stays, [{ check_in: '2025-04-20', check_out: '2025-07-20', channel: 'Direct' }]);
+});
+
+test('months, houses and channels add up to the total when stays cross the range', async () => {
+  const admin = await seedUser({ role: 'admin' });
+  const property = await seedProperty({ owner: admin });
+  const direct = { property, platform: 'Direct booking' };
+  await seedBooking({ ...direct, check_in: '2024-12-22', check_out: '2025-01-11', total_price: 20000 }); // 10 nights inside
+  await seedBooking({ ...direct, check_in: '2025-04-21', check_out: '2025-06-10', total_price: 5000 });  // 50 nights, three months
+  await seedBooking({ property, check_in: '2025-06-20', check_out: '2025-06-23', total_price: 0, platform: 'Vrbo' });
+  await seedBooking({ property, check_in: '2025-06-25', check_out: '2025-06-27', total_price: 4000 });
+  await seedBooking({ ...direct, check_in: '2025-12-30', check_out: '2026-01-03', total_price: 8000 }); // 2 nights inside
+
+  const agent = await getAgent();
+  await loginAs(agent, admin);
+  const { body } = await agent.get('/api/analytics/data?from=2025-01&to=2025-12').expect(200);
+  const sum = (rows, f) => Math.round(rows.reduce((n, r) => n + r[f], 0));
+  assert.equal(Math.round(body.summary.total_revenue), 23000);
+  assert.equal(sum(body.revenue_timeline, 'total'), 23000);
+  assert.equal(sum(body.revenue_by_property, 'total'), 23000);
+  assert.equal(sum(body.channel_stats, 'revenue'), 23000);
+  const month = (k) => body.revenue_timeline.find((m) => m.month === k);
+  assert.deepEqual([month('2025-04'), month('2025-05'), month('2025-06')].map((m) => [m.nights, m.priced_nights, Math.round(m.total), m.bookings]),
+    [[10, 10, 1000, 1], [31, 31, 3100, 0], [14, 11, 4900, 2]]);
+  assert.equal(body.revenue_timeline[0].month, '2025-01', 'no month from before the range');
+  assert.equal(body.revenue_by_property[0].adr, Math.round(23000 / 64));
+  assert.equal(body.summary.avg_los, 15.8, 'whole stays, not the part inside the range');
+  assert.equal(body.summary.avg_booking, 9250);
+
+  const csv = (await agent.get('/api/analytics/export-csv').expect(200)).text.split('\n');
+  const june = csv.find((l) => l.includes(',2025-06,')).split(',');
+  assert.deepEqual([june[2], june[8], june[9]], ['4900', '14', '445']);
 });

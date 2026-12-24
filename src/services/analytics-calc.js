@@ -78,8 +78,12 @@ function analyzeSentiment(text) {
  * Per-month revenue aggregation across a set of bookings.
  *
  * Returns a sorted array of { month, total, paid, booked, deductions,
- * bookings, nights, first_checkin, last_checkout } — one entry per calendar
+ * bookings, nights, priced_nights, first_checkin, last_checkout } — one entry per calendar
  * month, with gaps filled between the first and last observed months.
+ *
+ * A stay over two months is cut first (revenue.js, stayParts): each night
+ * counts in its own month, the booking in the one the guest arrives in.
+ * `priced_nights` leaves out nights Smoobu holds no price for.
  *
  * A booking counts toward `paid` if its check_out is on or before `todayStr`,
  * otherwise `booked`. `todayStr` must be a YYYY-MM-DD string.
@@ -90,7 +94,7 @@ function aggregateRevenueByMonth(bookings, todayStr) {
     const month = b.check_in.substring(0, 7);
     if (!revenueByMonth[month]) {
       revenueByMonth[month] = {
-        month, total: 0, paid: 0, booked: 0, deductions: 0, bookings: 0, nights: 0,
+        month, total: 0, paid: 0, booked: 0, deductions: 0, bookings: 0, nights: 0, priced_nights: 0,
         first_checkin: b.check_in, last_checkout: b.check_out,
       };
     }
@@ -102,8 +106,9 @@ function aggregateRevenueByMonth(bookings, todayStr) {
       revenueByMonth[month].booked += rev;
     }
     revenueByMonth[month].deductions += calcDeductions(b);
-    revenueByMonth[month].bookings += 1;
+    if (b._arrival !== false) revenueByMonth[month].bookings += 1;
     revenueByMonth[month].nights += b.length_of_stay || 1;
+    if (rev > 0) revenueByMonth[month].priced_nights += b.length_of_stay || 1;
     if (b.check_in < revenueByMonth[month].first_checkin) revenueByMonth[month].first_checkin = b.check_in;
     if (b.check_out > revenueByMonth[month].last_checkout) revenueByMonth[month].last_checkout = b.check_out;
   }
@@ -116,7 +121,7 @@ function aggregateRevenueByMonth(bookings, todayStr) {
     while (y < endY || (y === endY && m <= endM)) {
       const key = `${y}-${String(m).padStart(2, '0')}`;
       if (!revenueByMonth[key]) {
-        revenueByMonth[key] = { month: key, total: 0, paid: 0, booked: 0, deductions: 0, bookings: 0, nights: 0 };
+        revenueByMonth[key] = { month: key, total: 0, paid: 0, booked: 0, deductions: 0, bookings: 0, nights: 0, priced_nights: 0 };
       }
       m++;
       if (m > 12) { m = 1; y++; }

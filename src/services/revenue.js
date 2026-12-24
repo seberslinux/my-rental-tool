@@ -149,11 +149,14 @@ function revenueComing(bookings, todayStr, opts = {}) {
  * This is ADR (revenue ÷ nights), not a mean of per-booking rates — a
  * 10-night stay influences the average ten times as much as a 1-night
  * stay, which is what "average rate achieved" should mean.
+ *
+ * A booking Smoobu holds no price for (common for Vrbo) is left out: its
+ * nights at R0 would pull the average down.
  */
 function avgRateEarned(bookings, todayStr, days = 30, opts = {}) {
   const from = shiftDate(todayStr, -days);
   const revenue = revenueInWindow(bookings, from, todayStr, opts);
-  const nights = nightsSoldInWindow(bookings, from, todayStr);
+  const nights = nightsSoldInWindow(bookings.filter((b) => b.converted_total_price > 0), from, todayStr);
   return nights > 0 ? Math.round(revenue / nights) : 0;
 }
 
@@ -161,7 +164,48 @@ function shiftDate(dateStr, days) {
   return new Date(toUtcMs(dateStr) + days * MS_PER_DAY).toISOString().slice(0, 10);
 }
 
+/**
+ * The stays cut into the months they were slept in, inside [fromStr, toStr),
+ * and at `todayStr`, so what is over and what is still to come are apart.
+ * Each part is a booking of its own with its share of the price, ready for
+ * the aggregators. `_arrival` marks the part the guest arrives in, so a stay
+ * over two months is still one booking.
+ */
+function stayParts(bookings, fromStr, toStr, todayStr) {
+  const parts = [];
+  for (const b of bookings) {
+    const nights = stayNights(b);
+    const end = toStr && toStr < b.check_out ? toStr : b.check_out;
+    let at = fromStr && fromStr > b.check_in ? fromStr : b.check_in;
+    while (at < end) {
+      const nextMonth = `${shiftDate(`${at.slice(0, 7)}-28`, 4).slice(0, 7)}-01`;
+      let to = nextMonth < end ? nextMonth : end;
+      if (todayStr && at < todayStr && todayStr < to) to = todayStr;
+      parts.push(shareOf(b, at, to, nights));
+      at = to;
+    }
+  }
+  return parts;
+}
+
+/** The nights of a stay inside [fromStr, toStr), with their share of the price. */
+function shareOf(b, fromStr, toStr, nights = stayNights(b)) {
+  const inside = nightsInWindow(b, fromStr, toStr);
+  const share = inside / nights;
+  return {
+    ...b,
+    check_in: fromStr && fromStr > b.check_in ? fromStr : b.check_in,
+    check_out: toStr && toStr < b.check_out ? toStr : b.check_out,
+    length_of_stay: share === 1 ? b.length_of_stay || nights : inside,
+    converted_total_price: (b.converted_total_price || 0) * share,
+    converted_commission: (b.converted_commission || 0) * share,
+    _arrival: !fromStr || b.check_in >= fromStr,
+  };
+}
+
 module.exports = {
+  stayParts,
+  shareOf,
   stayNights,
   nightsInWindow,
   nightsSoldInWindow,

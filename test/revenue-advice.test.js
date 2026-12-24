@@ -97,6 +97,19 @@ test('a month: our bookings, last year, and the competitors side by side', () =>
   assert.equal(JSON.stringify(facts).includes('guest'), false, 'no guest details go to Claude');
 });
 
+test('a booking without a price counts as booked, not as a night at R0', () => {
+  const stay = (check_in, check_out, price_per_night, created_at) => ({ property_id: 1, check_in, check_out, status: 'confirmed', platform: price_per_night ? 'Airbnb' : 'VRBO', price_per_night, created_at });
+  const { properties } = buildFacts({ today: TODAY, properties: props, bookings: [
+    stay('2027-02-01', '2027-02-05', 3400, '2026-12-01'), stay('2027-02-12', '2027-02-18', 0, '2026-12-14'),
+    stay('2025-10-01', '2025-10-03', 2000, '2025-09-01'), stay('2026-02-01', '2026-02-03', 3000, '2025-11-01'), stay('2026-02-05', '2026-02-09', 0, '2025-11-01'),
+  ] });
+  const feb = properties[0].months[2];
+  assert.equal(feb.booked_nights, 10);
+  assert.equal(feb.booked_average_nightly, 3400);
+  assert.equal(feb.booked_nights_without_a_price, 6);
+  assert.deepEqual(feb.booked_by_this_day_last_year, { booked_nights: 6, occupancy_pct: 21, average_nightly: 3000 });
+});
+
 test('the next three days: what is waiting, with no guest names', () => {
   const { nextDaysFrom } = require('../src/services/revenue-advice');
   const out = nextDaysFrom({
