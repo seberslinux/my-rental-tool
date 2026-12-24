@@ -34,7 +34,12 @@ test('a month: our bookings, last year, and the competitors side by side', () =>
     bookings: [
       { property_id: 1, check_in: '2027-02-10', check_out: '2027-02-14', status: 'confirmed', price_per_night: 3000, created_at: '2026-12-15' },
       { property_id: 1, check_in: '2027-02-20', check_out: '2027-02-22', status: 'cancelled', price_per_night: 3000, created_at: '2026-12-15' },
-      { property_id: 1, check_in: '2026-02-01', check_out: '2026-02-15', status: 'confirmed', price_per_night: 2500, created_at: '2025-11-01' },
+      { property_id: 1, check_in: '2025-10-01', check_out: '2025-10-03', status: 'confirmed', price_per_night: 2500, created_at: '2025-09-01' },
+      { property_id: 1, check_in: '2026-02-01', check_out: '2026-02-08', status: 'confirmed', price_per_night: 2500, created_at: '2025-11-01' },
+      { property_id: 1, check_in: '2026-02-10', check_out: '2026-02-26', status: 'confirmed', price_per_night: 2000, created_at: '2026-01-20' },
+      { property_id: 1, check_in: '2025-12-24', check_out: '2025-12-29', status: 'confirmed', price_per_night: 4000, created_at: '2025-12-01' },
+      { property_id: 1, check_in: '2026-01-02', check_out: '2026-01-20', status: 'confirmed', platform: 'Blocked channel', price_per_night: 0, created_at: '2025-12-01' },
+      { property_id: 1, check_in: '2027-02-02', check_out: '2027-02-04', status: 'confirmed', platform: 'Blocked channel', price_per_night: 0, created_at: '2026-12-15' },
     ],
     blocks: [{ property_id: 1, date: '2027-02-01', end_date: '2027-02-03' }],
     rates: [
@@ -65,12 +70,13 @@ test('a month: our bookings, last year, and the competitors side by side', () =>
 
   const feb = house.months.find((m) => m.month === 'February 2027');
   assert.equal(feb.booked_nights, 4, 'the cancelled booking does not count');
-  assert.equal(feb.blocked_nights, 2);
-  assert.equal(feb.open_nights, 22);
-  assert.equal(feb.occupancy_pct, 15, '4 of the 26 nights that can be sold');
+  assert.equal(feb.blocked_nights, 3, 'closed dates count once, however they arrive');
+  assert.equal(feb.open_nights, 21);
+  assert.equal(feb.occupancy_pct, 16, '4 of the 25 nights that can be sold');
   assert.equal(feb.booked_revenue, 12000);
   assert.equal(feb.nights_booked_in_last_14_days, 4);
-  assert.deepEqual(feb.same_month_last_year, { occupancy_pct: 50, average_nightly: 2500 });
+  assert.deepEqual(feb.booked_by_this_day_last_year, { booked_nights: 7, occupancy_pct: 25, average_nightly: 2500 }, 'not what was booked after this day last year');
+  assert.equal(facts.properties[0].months[0].booked_by_this_day_last_year.booked_nights, 5, 'the rest of December against the same days');
   assert.deepEqual(feb.smoobu_rate_open_nights, { average: 2600, lowest: 2400, highest: 2800 }, 'only nights still open');
   assert.equal(feb.minimum_stay_open_nights, 2);
 
@@ -84,7 +90,9 @@ test('a month: our bookings, last year, and the competitors side by side', () =>
   assert.equal(feb.airbnb.competitors_median_nights_newly_taken_last_14_days, 0);
 
   const jan = house.months.find((m) => m.month === 'January 2027');
-  assert.equal(jan.same_month_last_year, null, 'no history is said as null, not as zero');
+  assert.deepEqual(jan.booked_by_this_day_last_year, { booked_nights: 0, occupancy_pct: 0, average_nightly: null }, 'closed dates are not bookings');
+  const fresh = buildFacts({ today: TODAY, properties: props, bookings: [{ property_id: 1, check_in: '2026-02-01', check_out: '2026-02-08', status: 'confirmed', price_per_night: 2500, created_at: '2025-11-01' }] });
+  assert.equal(fresh.properties[0].months[2].booked_by_this_day_last_year, null, 'a house with no guests by then has no comparison');
   assert.equal(jan.airbnb.competitors_median_taken_pct, null);
   assert.equal(JSON.stringify(facts).includes('guest'), false, 'no guest details go to Claude');
 });
@@ -93,7 +101,9 @@ test('the next three days: what is waiting, with no guest names', () => {
   const { nextDaysFrom } = require('../src/services/revenue-advice');
   const out = nextDaysFrom({
     needs: [
-      { title: 'Svisi has not answered about Hill Top Lodge', subtitle: 'Cleaning today', sortAt: 0, tone: 'amber' },
+      { key: 'unanswered:4', title: 'Svisi has not answered about Hill Top Lodge', subtitle: 'Cleaning today', sortAt: 0 },
+      { key: 'health:1:markup_short_booking', title: 'Booking.com pays out under your base', sortAt: 0 },
+      { key: 'issue:4', title: 'Leak at kitchen sink', subtitle: 'Hill Top Lodge', sortAt: 0 },
       { title: 'The loft has no cleaner', subtitle: 'In 9 days', sortAt: 9, tone: 'red' },
     ],
     upcoming: [
@@ -103,9 +113,9 @@ test('the next three days: what is waiting, with no guest names', () => {
     ],
     summary: { risks: [{ key: 'unsold14' }, { key: 'balance:3' }] },
   }, 2);
-  assert.equal(out.needs_doing.length, 1, 'only what falls in three days');
+  assert.deepEqual(out.needs_doing.map((n) => n.what), ['Leak at kitchen sink'], 'only what falls in three days, without the warnings nobody acts on');
   assert.equal(out.arrivals_and_departures.length, 2);
-  assert.equal(out.arrivals_and_departures[0].cleaner, 'Svisi, pending');
+  assert.equal(out.arrivals_and_departures[0].cleaner, 'Svisi', 'who is coming, not whether they answered');
   assert.equal(out.guest_conversations_waiting_for_a_reply, 2);
   assert.equal(out.money_at_risk, 1);
   assert.doesNotMatch(JSON.stringify(out), /Gore|Guestson|Sandra|Later/, 'no guest names');
