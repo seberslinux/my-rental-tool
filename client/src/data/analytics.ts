@@ -1,7 +1,7 @@
 import { apiGet } from './session';
 
 /** What /api/analytics/data sends, as far as the Analytics page reads it. */
-export interface MonthTotal { month: string; total: number; paid: number; booked: number; deductions: number; bookings: number; nights: number }
+export interface MonthTotal { month: string; total: number; paid: number; booked: number; deductions: number; bookings: number; nights: number; priced_nights: number }
 export type Highlight =
 | { kind: 'month'; month: string; total: number; last_year: number; change_pct: number }
 | { kind: 'quiet'; from: string; to: string; total: number; change_pct: number | null; occupancy: number }
@@ -11,7 +11,7 @@ export interface AnalyticsData {
   display_currency: string;
   summary: {
     total_revenue: number; total_deductions: number; net_revenue: number;
-    total_bookings: number; total_nights: number; avg_adr: number; avg_los: number; avg_lead_time: number;
+    total_bookings: number; total_nights: number; avg_adr: number; avg_los: number; avg_booking: number; avg_lead_time: number;
     properties_count: number; price_unknown: { bookings: number };
   };
   prior_summary: null | {
@@ -20,7 +20,7 @@ export interface AnalyticsData {
     revenue_timeline: { month: string; total: number; deductions: number; bookings: number; nights: number }[];
   };
   revenue_timeline: MonthTotal[];
-  revenue_by_property: { property_id: number; property: string; total: number; bookings: number; nights: number; top_platform?: string }[];
+  revenue_by_property: { property_id: number; property: string; total: number; bookings: number; nights: number; adr: number | null; avg_los: number; top_platform?: string }[];
   channel_stats: { channel: string; revenue: number; bookings: number; nights: number; adr: number; avg_los: number; avg_lead_time: number; price_unknown: number }[];
   occupancy_timeline: { property_id: number; month: string; nights: number; days_in_month: number; occupancy_rate: number }[];
   dow_stats: { day: number; bookings_starting: number }[];
@@ -29,7 +29,11 @@ export interface AnalyticsData {
   lead_time_distribution: { bucket: string; count: number; avg_ppn: number }[];
   hour_distribution: { hour: number; count: number }[];
   cancellations_by_channel: { channel: string; total: number; cancelled: number; rate: number }[];
-  predictions: { month: string; predicted_revenue: number; predicted_nights: number }[];
+  /** The months ahead: booked now, and what they are likely to end on. */
+  predictions: {
+    month: string; nights: number; booked_nights: number; booked_nights_without_a_price: number; booked_revenue: number; booked_net: number;
+    expected_nights: number; expected_revenue: number; expected_net: number; has_history: boolean; own_pct: number | null; similar_pct: number | null;
+  }[];
   top_revenue_periods: { start: string; end: string; revenue: number; bookings: number; nights: number; adr: number }[];
   long_stays: { check_in: string; check_out: string; channel: string }[];
   highlights: Highlight[];

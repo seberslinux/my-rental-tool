@@ -8,10 +8,8 @@ import { BTN, Chips, NOTE, PAGE, Row, Stats, Table, cash, count, monthOf } from 
 /**
  * Analytics: what the year brought in, and who brought it.
  *
- * Two ways of counting meet here. The totals at the top spread a stay over
- * its nights, as Home and Business do. The months go by arrival, so a
- * booking is found in one month and not in pieces; the note under the
- * chart says so when long stays make that visible.
+ * A stay is spread over its nights everywhere, as on Home and Business, so
+ * the months, the houses and the channels each add up to the total.
  */
 
 type Tab = 'overview' | 'income' | 'occupancy' | 'guests';
@@ -26,7 +24,6 @@ const share = (a: number, b: number) => (b > 0 ? Math.round((100 * a) / b) : 0);
 const one = (n: number) => String(Math.round(n * 10) / 10);
 const channelName = (c: string) => (c === 'VRBO' ? 'Vrbo' : c);
 const thisMonth = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`; };
-const listed = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 /** "May", "May to July". */
 const runOf = (from: string, to: string) => (from === to ? monthOf(from) : `${monthOf(from)} to ${monthOf(to)}`);
 const signed = (now: number, before: number) => {
@@ -41,19 +38,10 @@ const fullOf = ({ d, period }: Props) => {
   return { days, pct: share(d.summary.total_nights, days) };
 };
 
-/** Months a stay of four weeks or more fills but is not counted in. */
-function longStayNote(d: AnalyticsData, period: Period): string {
-  const shown = new Set(monthsIn(period));
-  const start = new Map<string, Set<string>>();
-  for (const s of d.long_stays) {
-    const at = s.check_in.slice(0, 7);
-    const last = new Date(Date.parse(`${s.check_out}T00:00:00Z`) - 864e5).toISOString().slice(0, 7);
-    if (!shown.has(at)) continue;
-    for (const k of shown) if (k > at && k <= last) start.set(at, (start.get(at) || new Set()).add(k));
-  }
-  const said = [...start].map(([at, ks]) => { const k = [...ks].sort(); return `Long stays that fill ${runOf(k[0], k[k.length - 1])} show in ${monthOf(at)}.`; });
-  return ['A stay counts in the month it starts.', ...said].join(' ');
-}
+/** An estimate, to the nearest thousand. */
+const about = (n: number, c: string) => cash(Math.round(n / 1000) * 1000, c);
+/** A month most of which is known. One still filling up looks behind when it is not. */
+const known = (k: string) => k < thisMonth() || (k === thisMonth() && new Date().getDate() > 15);
 
 export function AnalyticsPage({ propertyId, period, houses }: { propertyId: number; period: Period; houses: { id: number; name: string }[] }) {
   const [tab, setTab] = useState<Tab>('overview');
@@ -126,7 +114,7 @@ function Overview(props: Props) {
       <Group title="Month by month">
         <div className="px-4 py-3.5">
           <MonthChart {...props} />
-          <p className="mt-2 text-[12px] leading-[17px] text-[#666666]">{longStayNote(d, period)}</p>
+          <p className="mt-2 text-[12px] leading-[17px] text-[#666666]">Each night counts in the month it is slept.</p>
         </div>
       </Group>
 
@@ -136,9 +124,14 @@ function Overview(props: Props) {
         </Group>
       }
 
-      {current && d.predictions.length > 0 &&
-      <Group title="Expected next" right="From the same months before">
-          {d.predictions.slice(0, 3).map((p) => <Row key={p.month} title={monthOf(p.month)} lines={[`About ${count(p.predicted_nights, 'night')}`]} right={cash(p.predicted_revenue, c)} />)}
+      {period.to >= thisMonth() && d.predictions.length > 0 &&
+      <Group title="Months ahead" right="From guests" note={d.predictions.some((p) => p.has_history) ? 'Expected is what is booked now, plus what was booked after this date last year.' : undefined}>
+          {d.predictions.map((p) =>
+        <Row key={p.month} title={monthOf(p.month)} right={p.has_history ? `about ${about(p.expected_revenue, c)}` : cash(p.booked_revenue, c)} lines={[
+        `Booked: ${cash(p.booked_revenue, c)}, ${p.booked_nights} of ${p.nights} nights`,
+        p.booked_nights_without_a_price > 0 && `${count(p.booked_nights_without_a_price, 'night')} without a price`,
+        p.has_history && `Expected: ${count(p.expected_nights, 'night')}, ${about(p.expected_net, c)} after fees`,
+        p.similar_pct != null && `Full now: you ${p.own_pct}%, similar places ${p.similar_pct}%`]} />)}
         </Group>
       }
       <a href={csvUrl(props.propertyId)} download className={`${BTN} -mt-2`}>Download CSV</a>
@@ -151,12 +144,12 @@ function words(h: Highlight, c: string): { title: string; text: string } {
     const pct = h.change_pct;
     return {
       title: `${monthOf(h.month)} is ${pct === 0 ? 'about the same as' : `${Math.abs(pct)}% ${pct > 0 ? 'above' : 'below'}`} last year`,
-      text: `${cash(h.total, c)} against ${cash(h.last_year, c)}`,
+      text: `${cash(h.total, c)} against ${cash(h.last_year, c)}, after fees`,
     };
   }
   if (h.kind === 'quiet') {
     const vs = h.change_pct == null ? '' : h.change_pct === 0 ? ', the same as last year' : `, ${h.change_pct > 0 ? 'up' : 'down'} ${Math.abs(h.change_pct)}% on last year`;
-    return { title: `${runOf(h.from, h.to)} ${h.from === h.to ? 'was' : 'were'} weak`, text: `${cash(h.total, c)}${vs}, with ${h.occupancy}% of nights booked` };
+    return { title: `${runOf(h.from, h.to)} ${h.from === h.to ? 'was' : 'were'} weak`, text: `${cash(h.total, c)} after fees${vs}, with ${h.occupancy}% of nights booked` };
   }
   return { title: `${h.days.map((x) => `${DAY[x]}s`).join(' and ')} are the busiest arrival days`, text: `${h.count} of ${h.of} arrivals` };
 }
@@ -195,7 +188,7 @@ function MonthChart({ d, period }: Props) {
         }
       </svg>
       <div className="flex flex-wrap gap-x-3.5 gap-y-1.5 mt-2.5 text-[12px] text-[#5A5A5A]">
-        {[['Stayed or paid', BLUE, 'rounded-[2px]'], ['Booked', LIGHT, 'rounded-[2px]'], ...(line ? [['Last year', GREY, 'rounded-full']] : [])].map(([name, colour, shape]) =>
+        {[['Stayed', BLUE, 'rounded-[2px]'], ['Booked', LIGHT, 'rounded-[2px]'], ...(line ? [['Last year', GREY, 'rounded-full']] : [])].map(([name, colour, shape]) =>
         <span key={name} className="inline-flex items-center gap-1.5"><span className={`w-2.5 h-2.5 ${shape}`} style={{ background: colour }} />{name}</span>
         )}
       </div>
@@ -238,12 +231,9 @@ function Income(props: Props) {
   const now = new Map(d.revenue_timeline.map((m) => [m.month, m]));
   const old = new Map((d.prior_summary?.revenue_timeline || []).map((m) => [m.month, m]));
   const worth = (m?: { total: number; deductions: number }) => (m ? m.total - (side === 'net' ? m.deductions : 0) : 0);
-  const priced = s.total_bookings - s.price_unknown.bookings;
   const oneYear = months[0].slice(0, 4) === months[months.length - 1].slice(0, 4);
   const y = months[months.length - 1].slice(0, 4);
   const nights = (k: string) => d.occupancy_timeline.filter((o) => o.month === k).reduce((a, o) => a + o.nights, 0);
-  // Empty of arrivals, yet slept in: a long stay from an earlier month.
-  const empty = months.filter((k) => !now.get(k)?.total && nights(k) >= 15);
   const runs = d.top_revenue_periods;
   const house = [...d.revenue_by_property].sort((a, b) => b.total - a.total);
   const total = house.reduce((a, h) => a + h.total, 0);
@@ -252,21 +242,19 @@ function Income(props: Props) {
     <>
       <Group title="Income">
         <Stats items={[{ value: cash(s.total_revenue, c), label: 'from guests' }, { value: cash(s.net_revenue, c), label: 'you keep' }]} />
-        <Stats items={[{ value: `${share(s.total_deductions, s.total_revenue)}%`, label: 'goes to fees' }, { value: cash(priced ? s.total_revenue / priced : 0, c), label: 'average booking' }]} />
+        <Stats items={[{ value: `${share(s.total_deductions, s.total_revenue)}%`, label: 'goes to fees' }, { value: cash(s.avg_booking, c), label: 'average booking' }]} />
       </Group>
 
       <h2 className="text-[15px] font-semibold text-[#222222] pb-2">Against last year</h2>
       <Chips label="Which income" className="mb-3" options={[['gross', 'From guests'], ['net', 'You keep']]} value={side} onChange={setSide} />
-      <Group note={empty.length ? `${listed(empty.map(monthOf))} ${empty.length === 1 ? 'is' : 'are'} empty because long stays from earlier filled ${empty.length === 1 ? 'it' : 'them'}.` : undefined}>
+      <Group note={months.some((k) => !known(k) && now.get(k)?.total) ? 'Months still filling up have no change yet.' : undefined}>
         <Table cols="1.2fr 1fr 1fr .8fr" head={['', oneYear ? y : 'Income', oneYear ? String(Number(y) - 1) : 'Year before', 'Change']} rows={months.map((k) => {
           const m = now.get(k);
           const n = nights(k);
           return {
             key: k,
-            cells: [oneYear ? monthOf(k) : `${monthOf(k).slice(0, 3)} ${k.slice(0, 4)}`, cash(worth(m), c), cash(worth(old.get(yearBefore(k))), c), signed(worth(m), worth(old.get(yearBefore(k))))],
-            more: m && m.bookings ?
-            `${count(m.bookings, 'booking')} for ${count(m.nights, 'night')}, ${cash(m.total / Math.max(1, m.nights), c)} a night. ${cash(m.deductions, c)} went to fees. ${count(n, 'night')} taken in the month itself.` :
-            `No arrivals. ${count(n, 'night')} taken.`,
+            cells: [oneYear ? monthOf(k) : `${monthOf(k).slice(0, 3)} ${k.slice(0, 4)}`, cash(worth(m), c), cash(worth(old.get(yearBefore(k))), c), known(k) ? signed(worth(m), worth(old.get(yearBefore(k)))) : '–'],
+            more: `${count(m?.bookings || 0, 'arrival')}, ${count(n, 'night')} booked.${m && m.priced_nights ? ` ${cash(m.total / m.priced_nights, c)} a night. ${cash(m.deductions, c)} goes to fees.` : ''}`,
           };
         })} />
       </Group>
@@ -275,14 +263,14 @@ function Income(props: Props) {
       <Group title="By house">
           <Bars unit="%" rows={house.map((h) => ({
           name: shortHouse(h.property, houses), n: share(h.total, total),
-          more: `${cash(h.total, c)} from ${count(h.bookings, 'booking')}, ${cash(h.total / Math.max(1, h.nights), c)} a night. ${full(h.property_id)}% of nights booked, ${one(h.nights / Math.max(1, h.bookings))} nights a stay.${h.top_platform ? ` Most came from ${channelName(h.top_platform)}.` : ''}`,
+          more: `${cash(h.total, c)} from ${count(h.bookings, 'booking')}${h.adr == null ? '' : `, ${cash(h.adr, c)} a night`}. ${full(h.property_id)}% of nights booked, ${one(h.avg_los)} nights a stay.${h.top_platform ? ` Most came from ${channelName(h.top_platform)}.` : ''}`,
         }))} />
         </Group>
       }
 
       {runs.length > 0 &&
       <>
-          <Group title="Best runs without a gap">
+          <Group title="Best runs of bookings" note="Up to three free nights in between still count as one run.">
             {(all ? runs : runs.slice(0, 4)).map((r) =>
           <Row key={r.start} title={dates(r.start, r.end)} lines={[`${count(r.bookings, 'booking')}, ${count(r.nights, 'night')}`]} right={cash(r.revenue, c)} />
           )}
@@ -323,7 +311,7 @@ function Occupancy(props: Props) {
   const inOn = new Map(d.dow_stats.map((x) => [x.day, x.bookings_starting]));
   const outOn = new Map(d.checkout_dow_stats.map((x) => [x.day, x.count]));
   const times = TIMES.map(([name, a, b]) => ({ name, n: d.hour_distribution.filter((h) => h.hour >= a && h.hour < b).reduce((t, h) => t + h.count, 0) }));
-  const average = d.revenue_by_property.filter((h) => h.bookings).map((h) => `${shortHouse(h.property, houses)} ${one(h.nights / h.bookings)}`);
+  const average = d.revenue_by_property.filter((h) => h.bookings).map((h) => `${shortHouse(h.property, houses)} ${one(h.avg_los)}`);
   const shade = (n: number) => (n >= 75 ? 'bg-[#3A6EA5] text-white' : n >= 50 ? 'bg-[#D6E4F1] text-[#222222]' : 'bg-[#F0F4F8] text-[#222222]');
   const cols = { gridTemplateColumns: `40px repeat(${months.length}, minmax(22px, 1fr))` };
   return (

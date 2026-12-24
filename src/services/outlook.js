@@ -179,6 +179,72 @@ function endedLastYear({ lastYear, bookings }) {
   }));
 }
 
+/** A stay this long is an arrangement, not something to expect again. */
+const LONG_STAY = 28;
+
+/**
+ * The months ahead: what is booked, and what they are likely to end on.
+ *
+ * Expected is what is booked now plus what was booked after this same date
+ * for the same month last year, house by house, and never more than the
+ * nights still free. Tried on 2026 as it stood one to three months ahead,
+ * that was about five nights a month out for the two houses together; last
+ * year's own total was out by fourteen. Similar places are given beside it
+ * and are not part of the sum: how full they end a month is not known.
+ *
+ * A house without guests a year ago is counted at what is booked.
+ */
+function monthsAhead({ properties, bookings, blocks = [], taken = [], today }) {
+  const then = yearBefore(today);
+  const stays = bookings.filter(guestStay);
+  const similar = againstSimilar({ properties, taken, today });
+  return months(today).map((w, i) => {
+    const out = {
+      month: w.key, nights: 0, booked_nights: 0, booked_nights_without_a_price: 0,
+      booked_revenue: revenueInWindow(stays, w.from, w.to), booked_net: revenueInWindow(stays, w.from, w.to, { net: true }),
+      late_last_year: 0, expected_nights: 0, expected_revenue: 0, expected_net: 0, has_history: false,
+    };
+    out.expected_revenue = out.booked_revenue;
+    out.expected_net = out.booked_net;
+    for (const p of properties) {
+      const mine = stays.filter((b) => b.property_id === p.id);
+      const booked = nightsBooked(mine, w.from, w.to);
+      out.nights += Math.round((utc(w.to) - utc(w.from)) / 864e5);
+      out.booked_nights += booked;
+      out.booked_nights_without_a_price += nightsBooked(mine.filter((b) => !(b.converted_total_price > 0)), w.from, w.to);
+
+      const busy = new Set();
+      const fill = (from, to) => { for (let d = ymd(from); d < ymd(to); d = addDays(d, 1)) busy.add(d); };
+      bookings.filter((b) => b.property_id === p.id && b.status === 'confirmed').forEach((b) => fill(b.check_in, b.check_out));
+      blocks.filter((b) => b.property_id === p.id).forEach((b) => fill(b.date, b.end_date || addDays(ymd(b.date), 1)));
+      let free = 0;
+      for (let d = w.from < today ? today : w.from; d < w.to; d = addDays(d, 1)) if (!busy.has(d)) free += 1;
+
+      const from = yearBefore(w.from);
+      const to = yearBefore(w.to);
+      out.has_history = out.has_history || mine.some((b) => ymd(b.check_in) <= then);
+      const late = mine.filter((b) => b.created_at && ymd(b.created_at) > then
+        && (utc(b.check_out) - utc(b.check_in)) / 864e5 < LONG_STAY);
+      const more = Math.min(nightsBooked(late, from, to), free);
+      out.late_last_year += more;
+      // At the price late bookers paid, or this month's own where none is known.
+      const priced = (bs) => bs.filter((b) => b.converted_total_price > 0);
+      const [at, a, z] = nightsBooked(priced(late), from, to) ? [priced(late), from, to] : [priced(mine), w.from, w.to];
+      const nights = nightsBooked(at, a, z);
+      if (more && nights) {
+        out.expected_revenue += (more * revenueInWindow(at, a, z)) / nights;
+        out.expected_net += (more * revenueInWindow(at, a, z, { net: true })) / nights;
+      }
+    }
+    out.expected_nights = out.booked_nights + out.late_last_year;
+    delete out.late_last_year;
+    for (const k of ['booked_revenue', 'booked_net', 'expected_revenue', 'expected_net']) out[k] = Math.round(out[k]);
+    const both = similar.map((h) => h.months[i]).filter((m) => m.own_pct != null && m.similar_pct != null);
+    const mean = (f) => (both.length ? Math.round(both.reduce((s, m) => s + m[f], 0) / both.length) : null);
+    return { ...out, own_pct: mean('own_pct'), similar_pct: mean('similar_pct') };
+  });
+}
+
 /** A house against its similar places. Under ten points is no difference. */
 function besideOthers(own, others) {
   if (own == null || others == null) return null;
@@ -375,6 +441,14 @@ async function outlook(propertyIds, today = new Date().toISOString().slice(0, 10
   };
 }
 
+/** The months ahead, for the houses somebody may see. */
+async function expected(propertyIds, today = new Date().toISOString().slice(0, 10)) {
+  const { bulkConvert, getDisplayCurrency } = require('./exchange-rates');
+  const rows = await load(propertyIds, today);
+  await bulkConvert(rows.bookings, await getDisplayCurrency());
+  return monthsAhead({ ...rows, today });
+}
+
 /**
  * The Business page's figures: the comparison Home is written from, plus
  * what the year brings in and how the months ended last year.
@@ -419,6 +493,6 @@ async function business(propertyIds, today = new Date().toISOString().slice(0, 1
 }
 
 module.exports = {
-  outlook, business, monthOnMonth, endedLastYear, besideOthers, months, nightsBooked, verdict, againstLastYear, incomeSoFar, againstSimilar,
+  outlook, business, expected, monthsAhead, monthOnMonth, endedLastYear, besideOthers, months, nightsBooked, verdict, againstLastYear, incomeSoFar, againstSimilar,
   tooShortToBook, worthChanging, inWords,
 };

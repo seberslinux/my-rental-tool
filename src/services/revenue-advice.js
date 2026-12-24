@@ -80,7 +80,7 @@ function nightsWithin(checkIn, checkOut, from, to) {
   return Math.max(0, Math.round((b - a) / 864e5));
 }
 
-const PRICE_BASIS = `last year: as booked by the same date; asking prices: Airbnb, per night over ${comparable.DEFAULT_STAY_NIGHTS} nights, cleaning included; Smoobu rates: before markup and cleaning`;
+const PRICE_BASIS = `last year: as booked by the same date; averages: priced nights only; asking prices: Airbnb, per night over ${comparable.DEFAULT_STAY_NIGHTS} nights, cleaning included; Smoobu rates: before markup and cleaning`;
 
 /**
  * Airbnb quotes, each over its own number of nights, as one average per
@@ -163,12 +163,15 @@ function buildFacts({
         benchmark: bench ? bench.name : null,
         competitors_watched: others.length,
         months: windows.map((w) => {
-          let booked = 0, revenue = 0, recent = 0;
+          // Smoobu holds no price for some bookings, mostly Vrbo. Their
+          // nights are booked, but say nothing about the price paid.
+          let booked = 0, revenue = 0, recent = 0, priced = 0;
           for (const b of mine) {
             const n = nightsWithin(b.check_in, b.check_out, w.from, w.to);
             if (!n) continue;
             booked += n;
-            revenue += n * (Number(b.price_per_night) || 0);
+            const rate = Number(b.price_per_night) || 0;
+            if (rate > 0) { priced += n; revenue += n * rate; }
             if (String(b.created_at || '').slice(0, 10) >= pickupFrom) recent += n;
           }
           const blocked = new Set(blocks.filter((b) => b.property_id === p.id)
@@ -190,7 +193,8 @@ function buildFacts({
           for (const b of mine) {
             if (b.created_at && String(b.created_at).slice(0, 10) > thisDayLastYear) continue;
             const n = nightsWithin(b.check_in, b.check_out, ly.from, ly.to);
-            lyNights += n; lyRevenue += n * (Number(b.price_per_night) || 0);
+            const rate = Number(b.price_per_night) || 0;
+            if (rate > 0) { lyNights += n; lyRevenue += n * rate; }
           }
 
           const open = rates.filter((r) => r.property_id === p.id && r.date >= w.from && r.date < w.to && Number(r.available) === 1);
@@ -210,7 +214,8 @@ function buildFacts({
             open_nights: Math.max(0, w.nights - booked - blocked),
             occupancy_pct: pct(booked, w.nights - blocked),
             booked_revenue: Math.round(revenue),
-            booked_average_nightly: booked ? Math.round(revenue / booked) : null,
+            booked_average_nightly: priced ? Math.round(revenue / priced) : null,
+            booked_nights_without_a_price: booked - priced || undefined,
             nights_booked_in_last_14_days: recent,
             booked_by_this_day_last_year: hasHistory
               ? { booked_nights: lyBooked, occupancy_pct: pct(lyBooked, w.nights), average_nightly: lyNights ? Math.round(lyRevenue / lyNights) : null }
@@ -341,7 +346,7 @@ How to read the figures:
 - "occupancy_pct" and "open_nights" are the owner's own bookings across all channels. "airbnb" figures are read from Airbnb calendars, where a night blocked by the host also counts as taken, for the owner's listing and competitors alike.
 - "our_asking_nightly" and the competitors' asking prices are what a guest pays per night on Airbnb over a two-night stay, cleaning included, so they compare like with like. Judge prices only from these.
 - "smoobu_rate_open_nights" and the "smoobu_rate" limits are the rates the owner types into Smoobu, before markup and cleaning. They are lower than the Airbnb price by design: never compare them with an Airbnb price, and never quote them.
-- "booked_average_nightly" and last year's "average_nightly" are what guests paid across all channels, over stays of any length. Compare them only with each other, never with an asking price.
+- "booked_average_nightly" and last year's "average_nightly" are what guests paid across all channels, over stays of any length. Compare them only with each other, never with an asking price. "booked_nights_without_a_price" are booked nights the app has no price for, usually Vrbo: they are left out of the average and missing from "booked_revenue", and are not a discount.
 - "nights_newly_taken_last_14_days" shows whether bookings are coming in right now, for the owner and for competitors.
 - "booked_by_this_day_last_year" is what the owner had booked for the same nights at this same date last year, so it compares fairly with "booked_nights" and "occupancy_pct" now. It is not how the month ended: never call it last year's result. A difference of two nights or less means about the same. A month further away is always emptier than a near one; call it behind only when this figure shows it.
 - The first month listed is only the nights left in the current month.

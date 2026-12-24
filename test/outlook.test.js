@@ -139,3 +139,32 @@ test('ahead overall with one month behind says so', () => {
   assert.equal(r.headline, 'You are ahead of last year, except in January.');
   assert.match(r.text, /January has 13 nights booked against 25 and February has 38 against 8 at this time last year\. March is about the same/);
 });
+
+test('the months ahead: booked now, plus what came in after this date last year', () => {
+  const paid = (total) => ({ converted_total_price: total });
+  const bookings = [
+    stay('2025-06-01', '2025-06-04', '2025-05-01', paid(3000)),
+    stay('2027-01-05', '2027-01-15', '2026-11-01', paid(20000)),
+    stay('2027-01-20', '2027-01-23', '2026-11-01', { platform: 'VRBO', ...paid(0) }),
+    stay('2026-01-02', '2026-01-06', '2025-12-01', paid(8000)),   // booked by then already
+    stay('2026-01-10', '2026-01-15', '2026-01-04', paid(15000)),  // came in later
+    stay('2026-02-01', '2026-03-31', '2026-01-04', paid(20000)),  // two months: not expected again
+  ];
+  const [jan, feb] = o.monthsAhead({ properties: [house], bookings, today: TODAY });
+  assert.deepEqual([jan.month, jan.nights, jan.booked_nights, jan.booked_nights_without_a_price, jan.booked_revenue], ['2027-01', 31, 13, 3, 20000]);
+  assert.deepEqual([jan.expected_nights, jan.expected_revenue, jan.has_history], [18, 35000, true]);
+  assert.deepEqual([feb.booked_nights, feb.expected_nights, feb.expected_revenue], [0, 0, 0]);
+});
+
+test('no month is expected to end on more nights than it has', () => {
+  const bookings = [
+    stay('2025-06-01', '2025-06-04', '2025-05-01'),
+    stay('2027-02-01', '2027-02-26', '2026-11-01', { converted_total_price: 25000 }),
+    stay('2026-02-01', '2026-02-20', '2026-01-04', { converted_total_price: 19000 }),
+    stay('2027-02-27', '2027-02-28', '2026-11-01', { platform: 'Blocked channel' }),
+  ];
+  const feb = o.monthsAhead({ properties: [house], bookings, today: TODAY })[1];
+  assert.deepEqual([feb.nights, feb.booked_nights, feb.expected_nights], [28, 25, 27]);
+  const fresh = o.monthsAhead({ properties: [house], bookings: bookings.slice(1, 2), today: TODAY })[1];
+  assert.deepEqual([fresh.has_history, fresh.expected_nights], [false, 25]);
+});
