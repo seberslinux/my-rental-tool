@@ -29,6 +29,8 @@ const { getAll, getOne, run } = require('../db/database');
 const ai = require('./ai-assist');
 const comparable = require('../pricing/comparable');
 const { cleaningFees } = require('./peer-cleaning');
+const { nightsBooked } = require('./outlook');
+const { isBlockedPlatform } = require('./analytics-calc');
 
 /** The rest of this month and the four after it: far enough to still change a price. */
 const MONTHS_AHEAD = 5;
@@ -48,7 +50,10 @@ const median = (xs) => {
   return a.length % 2 ? a[m] : Math.round((a[m - 1] + a[m]) / 2);
 };
 const pct = (part, whole) => (whole > 0 ? Math.round((100 * part) / whole) : null);
+const yearBefore = (s) => `${Number(s.slice(0, 4)) - 1}${s.slice(4)}`;
 const live = (b) => !/^cancel/i.test(b.status || '');
+/** Home warnings the owner does not act on, so the brief must not repeat them. */
+const NOT_NEWS = /^unanswered:|^health:[^:]*:markup_short/;
 
 /** The windows the advice is about: the rest of this month, then whole months. */
 function monthWindows(today, count = MONTHS_AHEAD) {
@@ -75,7 +80,7 @@ function nightsWithin(checkIn, checkOut, from, to) {
   return Math.max(0, Math.round((b - a) / 864e5));
 }
 
-const PRICE_BASIS = `asking prices: Airbnb, per night over ${comparable.DEFAULT_STAY_NIGHTS} nights, cleaning included; Smoobu rates: before markup and cleaning`;
+const PRICE_BASIS = `last year: as booked by the same date; asking prices: Airbnb, per night over ${comparable.DEFAULT_STAY_NIGHTS} nights, cleaning included; Smoobu rates: before markup and cleaning`;
 
 /**
  * Airbnb quotes, each over its own number of nights, as one average per
@@ -132,6 +137,7 @@ function buildFacts({
 }) {
   const windows = monthWindows(today);
   const pickupFrom = addDays(today, -PICKUP_DAYS);
+  const thisDayLastYear = yearBefore(today);
 
   return {
     today,
@@ -140,7 +146,9 @@ function buildFacts({
     months: windows.map((w) => ({ month: w.label, nights_left: w.nights })),
     holidays: holidays.map((h) => ({ name: h.name, where: h.label, from: h.start, to: h.end })),
     properties: properties.map((p) => {
-      const mine = bookings.filter((b) => b.property_id === p.id && live(b));
+      const mine = bookings.filter((b) => b.property_id === p.id && live(b) && !isBlockedPlatform(b.platform));
+      // A house with no guests by this day last year has nothing to be compared with.
+      const hasHistory = mine.some((b) => String(b.check_in).slice(0, 10) <= thisDayLastYear);
       const myListings = listings.filter((l) => l.property_id === p.id);
       const own = myListings.find((l) => l.is_own);
       const bench = myListings.find((l) => l.is_benchmark);
@@ -164,22 +172,26 @@ function buildFacts({
             if (String(b.created_at || '').slice(0, 10) >= pickupFrom) recent += n;
           }
           const blocked = new Set(blocks.filter((b) => b.property_id === p.id)
+            // Dates closed in Smoobu arrive as bookings on a "blocked" channel.
+            .concat(bookings.filter((b) => b.property_id === p.id && live(b) && isBlockedPlatform(b.platform)).map((b) => ({ date: b.check_in, end_date: b.check_out })))
             .flatMap((b) => {
               const out = [];
               for (let d = b.date; d < (b.end_date || addDays(b.date, 1)); d = addDays(d, 1)) if (d >= w.from && d < w.to) out.push(d);
               return out;
             })).size;
 
-          // The same month a year earlier, whole: was it ever a good month?
-          const ly = { from: `${Number(w.key.slice(0, 4)) - 1}${w.key.slice(4)}-01` };
-          const lyNext = utc(ly.from); lyNext.setUTCMonth(lyNext.getUTCMonth() + 1);
-          ly.to = ymd(lyNext);
+          // The same nights a year earlier, as things stood on this day last
+          // year, by the rule Home uses (outlook.nightsBooked). A month still
+          // ahead is always emptier than one that is over, so last year's
+          // final figure would make every month look behind.
+          const ly = { from: yearBefore(w.from), to: yearBefore(w.to) };
+          const lyBooked = hasHistory ? nightsBooked(mine, ly.from, ly.to, thisDayLastYear) : null;
           let lyNights = 0, lyRevenue = 0;
           for (const b of mine) {
+            if (b.created_at && String(b.created_at).slice(0, 10) > thisDayLastYear) continue;
             const n = nightsWithin(b.check_in, b.check_out, ly.from, ly.to);
             lyNights += n; lyRevenue += n * (Number(b.price_per_night) || 0);
           }
-          const lyDays = Math.round((utc(ly.to) - utc(ly.from)) / 864e5);
 
           const open = rates.filter((r) => r.property_id === p.id && r.date >= w.from && r.date < w.to && Number(r.available) === 1);
           const openPrices = open.map((r) => Number(r.price)).filter((x) => x > 0);
@@ -200,8 +212,8 @@ function buildFacts({
             booked_revenue: Math.round(revenue),
             booked_average_nightly: booked ? Math.round(revenue / booked) : null,
             nights_booked_in_last_14_days: recent,
-            same_month_last_year: lyNights
-              ? { occupancy_pct: pct(lyNights, lyDays), average_nightly: Math.round(lyRevenue / lyNights) }
+            booked_by_this_day_last_year: hasHistory
+              ? { booked_nights: lyBooked, occupancy_pct: pct(lyBooked, w.nights), average_nightly: lyNights ? Math.round(lyRevenue / lyNights) : null }
               : null,
             smoobu_rate_open_nights: openPrices.length
               ? { average: Math.round(openPrices.reduce((a, b) => a + b, 0) / openPrices.length), lowest: Math.min(...openPrices), highest: Math.max(...openPrices) }
@@ -237,14 +249,14 @@ function buildFacts({
  */
 function nextDaysFrom(home, guestConversationsWaiting = null) {
   const soon = (x) => Number(x.sortAt) <= SOON_DAYS;
-  const needs = ((home && home.needs) || []).filter(soon);
+  const needs = ((home && home.needs) || []).filter((n) => soon(n) && !NOT_NEWS.test(n.key || ''));
   const board = ((home && home.upcoming) || []).filter(soon);
   return {
     needs_doing: needs.map((n) => ({ what: n.title, detail: n.subtitle || null, in_days: Math.max(0, Number(n.sortAt) || 0), urgent: n.tone === 'red' || undefined })),
     arrivals_and_departures: board.map((b) => ({
       what: b.kind === 'in' ? 'arrival' : 'departure', house: b.property, date: b.date, time: b.time,
       nights: b.nights || undefined, guests: b.guests || undefined,
-      cleaner: b.kind === 'out' ? (b.cleaner ? `${b.cleaner.name}, ${b.cleaner.status}` : 'nobody yet') : undefined,
+      cleaner: b.kind === 'out' ? (b.cleaner ? b.cleaner.name : 'nobody yet') : undefined,
     })),
     guest_conversations_waiting_for_a_reply: guestConversationsWaiting,
     money_at_risk: ((home && home.summary && home.summary.risks) || []).filter((r) => /^balance:/.test(r.key)).length || 0,
@@ -255,13 +267,15 @@ function nextDaysFrom(home, guestConversationsWaiting = null) {
 async function gather(propertyIds, today, nextDays = null) {
   const windows = monthWindows(today);
   const end = windows[windows.length - 1].to;
-  const lastYear = `${Number(today.slice(0, 4)) - 1}${today.slice(4, 7)}-01`;
+  // Two years back: far enough to know whether the house had guests by
+  // this day last year.
+  const lastYear = addDays(yearBefore(today), -365);
   const quiet = (p) => p.catch((err) => { console.error('Revenue advice: a lookup failed —', err.message); return []; });
 
   const [properties, bookings, rates, blocks, listings, peerCalendar, peerNewlyTaken, quotes, autoPricing, fees] = await Promise.all([
     getAll('SELECT id, name, base_currency, max_guests FROM properties WHERE id = ANY($1) ORDER BY name', [propertyIds]),
     getAll(
-      `SELECT property_id, check_in, check_out, status, price_per_night, created_at
+      `SELECT property_id, check_in, check_out, status, platform, price_per_night, created_at
          FROM bookings WHERE property_id = ANY($1) AND check_out > $2 AND check_in < $3`,
       [propertyIds, lastYear, end]
     ),
@@ -323,21 +337,21 @@ const SYSTEM = `You write a standing brief for the owner of a few short-term hol
 You are given figures from the owner's own booking system and from Airbnb. Use only those figures. Where a figure is null or few competitors are counted, say the data is thin instead of guessing, and never invent a number.
 
 How to read the figures:
-- "next_3_days" is what the app already knows is waiting: "needs_doing" (a clean with nobody on it, a cleaner who has not answered, a house that will not be clean in time, a reported fault), arrivals and departures with the cleaner's status, how many guest conversations are waiting for a reply, and how many deposit balances are at risk. You cannot see the guest messages themselves, only the count.
+- "next_3_days" is what the app already knows is waiting: "needs_doing" (a clean with nobody on it, a house that will not be clean in time, a reported fault), arrivals and departures with the cleaner's name, how many guest conversations are waiting for a reply, and how many deposit balances are at risk. You cannot see the guest messages themselves, only the count. Cleaners arrange things outside the app: never say one still has to answer or confirm.
 - "occupancy_pct" and "open_nights" are the owner's own bookings across all channels. "airbnb" figures are read from Airbnb calendars, where a night blocked by the host also counts as taken, for the owner's listing and competitors alike.
 - "our_asking_nightly" and the competitors' asking prices are what a guest pays per night on Airbnb over a two-night stay, cleaning included, so they compare like with like. Judge prices only from these.
 - "smoobu_rate_open_nights" and the "smoobu_rate" limits are the rates the owner types into Smoobu, before markup and cleaning. They are lower than the Airbnb price by design: never compare them with an Airbnb price, and never quote them.
 - "booked_average_nightly" and last year's "average_nightly" are what guests paid across all channels, over stays of any length. Compare them only with each other, never with an asking price.
 - "nights_newly_taken_last_14_days" shows whether bookings are coming in right now, for the owner and for competitors.
-- "same_month_last_year" is the owner's own result a year earlier, when it exists.
+- "booked_by_this_day_last_year" is what the owner had booked for the same nights at this same date last year, so it compares fairly with "booked_nights" and "occupancy_pct" now. It is not how the month ended: never call it last year's result. A difference of two nights or less means about the same. A month further away is always emptier than a near one; call it behind only when this figure shows it.
 - The first month listed is only the nights left in the current month.
 
 Work through these questions, for each house and each month, before you write:
 1. Next three days: is anything waiting to be done or answered?
 2. Enough bookings? Compare each house with its competitors' median and its benchmark: fuller or emptier, and by how many points. The aim is to be fuller than they are.
 3. House against house, when there is more than one: which is doing better, and what differs between them (occupancy, asking price against competitors, minimum stay, how fast nights are being taken). Say what the weaker one could copy.
-4. Against the same month last year: ahead or behind, on occupancy and on the nightly rate.
-5. A dip: a month clearly emptier than the months around it, than last year, or than the competitors, with few nights newly taken. Warn about it by name and say how many nights are open.
+4. Against this same date last year: ahead, level or behind, on occupancy and on the nightly rate.
+5. A dip: a month clearly emptier than at this date last year or than the competitors, with few nights newly taken. Warn about it by name and say how many nights are open.
 6. Holidays and school breaks: which fall in these months, whether the nights around them are still open, and whether they are priced above ordinary nights.
 7. Prices: is each house priced right, too high or too low for each month? Judge from the asking price against the competitors' median and range together with who is filling:
    - competitors filling and this house not: the price or the minimum stay is the likely reason; say which, and give a price range to try, anchored on the competitors' median;
@@ -363,7 +377,7 @@ At most five lines starting with "- ". One action per line: the house, the dates
 Two or three lines starting with "- " on what differs and what to copy. Leave the section out when there is one house.
 
 ## <Month Year>
-One section per month given, with one line per house starting with "- ": occupancy against competitors and against last year, the holiday if any, and hold, lower or raise with the figure.
+One section per month given, with one line per house starting with "- ": occupancy against competitors, nights booked against this date last year, the holiday if any, and hold, lower or raise with the figure.
 
 ## What I could not tell
 One or two lines starting with "- " on thin or missing data, only if it matters.
